@@ -1,0 +1,16 @@
+services:
+  pi:
+    build: .
+    image: pi-setup:local
+    # Интерактивный TUI: без этих двух опций pi не стартует.
+    stdin_open: true
+    tty: true
+    env_file:
+      - .env
+    volumes:
+      - ./workspace:/workspace   # рабочая директория, куда pi смотрит по умолчанию
+      - pi-state:/state          # сессии и служебное состояние, переживает пересоздание
+    working_dir: /workspace
+
+volumes:
+  pi-state:
