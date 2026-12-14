@@ -1,0 +1,8 @@
+.env
+workspace/*
+!workspace/.gitkeep
+node_modules/
+*.log
+.DS_Store
+__pycache__/
+*.pyc

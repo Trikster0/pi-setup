@@ -1,0 +1,30 @@
+{
+  "enabled": false,
+  "enableAccessRequestTool": false,
+  "sandboxUserShell": true,
+  "permissionPromptTimeoutSeconds": 600,
+  "allowBrowserProcess": false,
+  "network": {
+    "allowLocalBinding": false,
+    "allowAllUnixSockets": true,
+    "allowUnauthenticatedSocksProxy": true,
+    "allowSSHAgentSocket": false,
+    "disabled": false,
+    "allowedDomains": ["*"],
+    "deniedDomains": []
+  },
+  "filesystem": {
+    "denyRead": [],
+    "allowRead": ["."],
+    "allowWrite": [".", "/Users/petrbai/.pi/agent/skills/dev-pipeline/", "/Users/petrbai/.pi/agent/agents/"],
+    "denyWrite": [
+      ".env",
+      ".env.*",
+      "*.pem",
+      "*.key",
+      "id_rsa",
+      "id_ed25519",
+      "secrets.json"
+    ]
+  }
+}

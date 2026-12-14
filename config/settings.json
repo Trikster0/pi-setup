@@ -1,0 +1,63 @@
+{
+  "lastChangelogVersion": "1.5.0",
+  "packages": [
+    "npm:pi-provider-litellm",
+    "npm:pi-subagents",
+    "npm:billion-context",
+    "npm:@juicesharp/rpiv-ask-user-question",
+    "npm:@juicesharp/rpiv-todo",
+    "npm:pi-sandbox",
+    "npm:@upstash/context7-pi",
+    "npm:pi-web-access",
+    "npm:pi-lens",
+    "npm:pi-ponytail",
+    "npm:pi-mcp-adapter"
+  ],
+  "subagents": {
+    "defaultModel": "litellm/deepseek-flash",
+    "defaultThinking": "low",
+    "timeoutMs": 7200000,
+    "agentOverrides": {
+      "architect": {
+        "model": "litellm/deepseek-flash",
+        "thinking": "high"
+      },
+      "worker": {
+        "model": "litellm/deepseek-flash",
+        "thinking": "low"
+      },
+      "qa": {
+        "model": "litellm/deepseek-flash",
+        "thinking": "low"
+      },
+      "review-arch": {
+        "model": "litellm/qwen3.8-flash",
+        "thinking": "medium"
+      },
+      "review-tests": {
+        "model": "litellm/gpt-6-luna",
+        "thinking": "medium"
+      },
+      "review-sec": {
+        "model": "litellm/qwen3.8-flash",
+        "thinking": "medium"
+      },
+      "prototyper": {
+        "model": "litellm/deepseek-flash",
+        "thinking": "high"
+      }
+    }
+  },
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-subagents\",\"scope\":\"user\"}": "0.90.0",
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.48.0",
+    "{\"source\":\"npm:pi-lens\",\"scope\":\"user\"}": "4.5.3",
+    "{\"source\":\"npm:pi-mcp-adapter\",\"scope\":\"user\"}": "7.0.1"
+  },
+  "terminal": {
+    "showTerminalProgress": true
+  },
+  "extensions": [
+    "-builtin:mcp"
+  ]
+}
