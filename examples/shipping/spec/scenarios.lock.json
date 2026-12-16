@@ -1,0 +1,32 @@
+{
+  "contract": "f83e0edea342fbab27a007ca7fc88b6a712348b1745238c516afe51d7bbe9883",
+  "evidence": {
+    "SC-101": {
+      "code": "62fc4433789d79b05c0e9449cc4bfe12801eefd75250882e6e3df2bcb62d7710",
+      "environment": "98ce3a4e51cd8c9fc3e6c4398686a3551ae40ca55d8c1ca4b2da3f0c545dcadc",
+      "kind": "existing",
+      "reason": "2999 меньше порога, по REQ-101 тариф равен 250 ₽",
+      "test": "tests/scenarios/test_shipping.py::test_на_рубль_ниже_порога"
+    },
+    "SC-102": {
+      "code": "62fc4433789d79b05c0e9449cc4bfe12801eefd75250882e6e3df2bcb62d7710",
+      "environment": "98ce3a4e51cd8c9fc3e6c4398686a3551ae40ca55d8c1ca4b2da3f0c545dcadc",
+      "kind": "red",
+      "step": "доставка стоит 0 ₽",
+      "test": "tests/scenarios/test_shipping.py::test_ровно_на_пороге"
+    },
+    "SC-103": {
+      "code": "62fc4433789d79b05c0e9449cc4bfe12801eefd75250882e6e3df2bcb62d7710",
+      "environment": "98ce3a4e51cd8c9fc3e6c4398686a3551ae40ca55d8c1ca4b2da3f0c545dcadc",
+      "kind": "existing",
+      "reason": "3001 больше порога, по REQ-102 тариф равен 0 ₽",
+      "test": "tests/scenarios/test_shipping.py::test_на_рубль_выше_порога"
+    }
+  },
+  "retired": [],
+  "scenarios": [
+    "SC-101",
+    "SC-102",
+    "SC-103"
+  ]
+}
