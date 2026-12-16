@@ -255,8 +255,15 @@ def test_red_needs_assertion_and_is_bound_to_contract(project, monkeypatch):
     assert review["evidence"]["SC-001"]["kind"] == "red"
     monkeypatch.setenv("PI_SCENARIO_APPROVAL", review["sha256"])
     cli("ready")
+    Path(".pi").mkdir(exist_ok=True)
+    Path(".pi/pipeline-state.json").write_text(
+        json.dumps({"task": "shipping", "scenarioApproval": review["sha256"]})
+    )
+    ready = ("ready", "--change", "shipping", "--pi")
+    cli(*ready)
     modify("src/account.py", "balance - amount", "balance + amount")
-    cli("verify")
+    assert "implementation" in cli(*ready, code=2)
+    cli("verify", "--change", "shipping", "--pi")
     assert len(list(Path("reports/allure-results").glob("*-result.json"))) == 1
 
 

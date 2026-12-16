@@ -2,7 +2,7 @@
 // Runtime imports: CONFIG_DIR_NAME + withFileMutationQueue (pi), Type (typebox),
 // StringEnum (pi-ai). Everything else is a type import or a node builtin.
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { readFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -33,7 +33,7 @@ const { CONFIG_DIR_NAME } = piSdk;
 
 // Cross-process fail-closed lock. A stale lock after a crash requires manual inspection;
 // it is never removed automatically while a gate might still be running.
-async function exclusive<T>(statePath: string, fn: () => Promise<T>): Promise<T> {
+async function withDiskLock<T>(statePath: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${statePath}.lock`;
   mkdirSync(join(statePath, ".."), { recursive: true });
   try { mkdirSync(lock); } catch (error) {
@@ -47,11 +47,25 @@ async function exclusive<T>(statePath: string, fn: () => Promise<T>): Promise<T>
 
 type MutationQueue = <T>(filePath: string, fn: () => Promise<T>) => Promise<T>;
 
-// ponytail: pi-stub-hooks.mjs exposes only CONFIG_DIR_NAME, so the queue is read at
-// runtime with a direct-call fallback; drop the fallback when the stub exports it.
+// Hosts without the SDK queue still need per-project serialization. A failed
+// operation rejects its caller, but must not poison the next operation.
+const pending = new Map<string, Promise<void>>();
+const localQueue: MutationQueue = async (path, fn) => {
+  const result = (pending.get(path) ?? Promise.resolve()).then(fn);
+  const tail = result.then(() => {}, () => {});
+  pending.set(path, tail);
+  try { return await result; }
+  finally { if (pending.get(path) === tail) pending.delete(path); }
+};
+
 const runQueued: MutationQueue =
-  (piSdk as { withFileMutationQueue?: MutationQueue }).withFileMutationQueue ??
-  ((_filePath, fn) => fn());
+  (piSdk as { withFileMutationQueue?: MutationQueue }).withFileMutationQueue ?? localQueue;
+
+// Even trace readers can publish reports. Queue all controller operations before
+// taking the on-disk lock, which still rejects competing processes.
+function exclusive<T>(statePath: string, fn: () => Promise<T>): Promise<T> {
+  return runQueued(statePath, () => withDiskLock(statePath, fn));
+}
 
 // Scripts are reused as is (D8): resolved from this file, never re-implemented.
 const CHECK_GATES = fileURLToPath(
@@ -80,6 +94,20 @@ const SCENARIO_TOOLS = {
   generate_regression_test: ["regression", "Подготовить теги BUG-n и шаги для подтверждения дефекта SC-n"],
   verify_acceptance: ["verify", "Запустить все сценарии с проверкой контракта и инвариантов"],
 } as const;
+
+// Only allow paths inside the project's preparation directories. A missing
+// suffix is normal for write, but an existing symlink can point into source.
+function isPreparationPath(cwd: string, path: unknown): boolean {
+  if (typeof path !== "string") return false;
+  const parts = relative(cwd, resolve(cwd, path)).split(sep);
+  if (parts.length < 2 || !["spec", "tests"].includes(parts[0])) return false;
+  let current = cwd;
+  for (const part of parts) {
+    current = join(current, part);
+    if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  }
+  return true;
+}
 
 function scenarioEnabled(cwd: string): boolean {
   return ["scenarios.yaml", "scenarios.lock.json", "features"].some((name) =>
@@ -196,15 +224,23 @@ export default function devPipelineController(pi: ExtensionAPI): void {
     if (missing.length > 0) pi.setActiveTools([...active, ...missing]);
     return undefined;
   });
-  // R6/R9 (D5): registered synchronously with the factory, so the guard is in place before
-  // the first tool call. `subagent_launch` is a registerTool tool and fires the same
-  // tool_call event; every other tool name (pipeline_state/gate/check included) passes through.
   pi.on("tool_call", (event, ctx) => {
     const { toolName, input } = event;
-    if (toolName !== "subagent" && toolName !== "subagent_launch") return undefined;
+    const writing = toolName === "edit" || toolName === "write";
+    if (!writing && toolName !== "subagent" && toolName !== "subagent_launch") return undefined;
     let state: State | null;
     try {
       state = loadState(join(ctx.cwd, CONFIG_DIR_NAME, "pipeline-state.json"));
+      if (writing) {
+        if (!state || (state.stage !== "requirements" && state.stage !== "architecture")) return;
+        if ("path" in input && isPreparationPath(ctx.cwd, input.path)) return;
+        return {
+          block: true,
+          reason: `dev-pipeline: ${toolName} заблокирован на стадии ${state.stage}. ` +
+            "Заверши согласования и вызови pipeline_state action=advance до implementation. " +
+            "До этого разрешены только спецификации и тесты в spec/ и tests/.",
+        };
+      }
     } catch (error) {
       // Fail closed (R6): an unreadable file still means a task may be active.
       const detail = error instanceof Error ? error.message : String(error);
@@ -221,7 +257,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
     description:
       "Состояние задачи dev-pipeline: track=exploration|engineering независимо от mode=quick|standard|full. " +
       "Действия: init, show, switch, request_approval (только через подтверждение пользователя), " +
-      "advance (один шаг; в done — после проверок ledger и существующей спецификации)." ,
+      "advance (один шаг; до правок кода перейди в implementation, в done — после проверок ledger и спецификации).",
     parameters: StateParams,
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -234,17 +270,19 @@ export default function devPipelineController(pi: ExtensionAPI): void {
             const { task, mode } = params;
             if (!task) return refuse("init требует task");
             if (!mode) return refuse("init требует mode");
-            return report(await runQueued(statePath, async () =>
-              exclusive(statePath, async () => initState(statePath, task, mode as Mode, params.track as Track | undefined)),
+            return report(await exclusive(statePath, async () =>
+              initState(statePath, task, mode as Mode, params.track as Track | undefined),
             ));
           }
 
           case "switch": {
             const task = params.task;
             if (!task) return refuse("switch требует task");
-            return report(await runQueued(statePath, () => exclusive(statePath, async () =>
+            // A switch must never wait out a running gate and silently retarget later calls.
+            if (existsSync(`${statePath}.lock`)) return refuse("контроллер занят, switch отклонён");
+            return report(await exclusive(statePath, async () =>
               switchTask(statePath, task, params.mode as Mode | undefined, params.track as Track | undefined),
-            )));
+            ));
           }
 
           case "show": {
@@ -301,7 +339,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
               `Подтвердить ${subject} для задачи ${state.task} (stage=${state.stage}, mode=${state.mode})?${experiment}`,
             );
             return report(
-              await runQueued(statePath, () => exclusive(statePath, async () => {
+              await exclusive(statePath, async () => {
                 const latest = current();
                 if (!latest) return { ok: false, reason: `нет активной задачи: файл ${statePath} отсутствует` };
                 // The dialog was shown for `state`: a parallel init may have replaced the file
@@ -321,13 +359,13 @@ export default function devPipelineController(pi: ExtensionAPI): void {
                 // No-op re-confirmation keeps the file's bytes and mtime untouched (T18).
                 if (applied.ok && applied.state !== latest) saveState(statePath, applied.state);
                 return applied;
-              })),
+              }),
             );
           }
 
           case "advance": {
             return report(
-              await runQueued(statePath, () => exclusive(statePath, async () => {
+              await exclusive(statePath, async () => {
                 const state = current();
                 if (!state) return { ok: false, reason: `нет активной задачи: файл ${statePath} отсутствует` };
                 const scenarios = Boolean(state.scenarioApproval) || scenarioEnabled(ctx.cwd);
@@ -361,7 +399,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
                 const applied = applyAdvance(state, gatesExit);
                 if (applied.ok) saveState(statePath, applied.state);
                 return applied;
-              })),
+              }),
             );
           }
 

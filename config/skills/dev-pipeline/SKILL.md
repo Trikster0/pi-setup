@@ -136,6 +136,10 @@ to turn review findings into permanent examples. Inspect references/traceability
 and references/observability-contract.md when diagnosing runs. At verification follow
 references/acceptance-contract.md in addition to the ledger. A text identifier cannot replace execution.
 
+Advance the controller from `requirements` to `architecture`. After the required approvals,
+call `pipeline_state` with `action=advance` and confirm `stage=implementation` **before**
+editing application code. Advance to `verification` after implementing the change.
+
 ## Stage 3 — implementation and experiments
 
 Select the verification strategy in `references/testing.md`: test-first for known stable
