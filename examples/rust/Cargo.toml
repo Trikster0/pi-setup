@@ -1,0 +1,19 @@
+[package]
+name = "scenario-example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+opentelemetry = { version = "0.31", default-features = false, features = ["trace"] }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.31", default-features = false, features = ["trace"] }
+serde_json = "1"
+cucumber = { version = "0.21", features = ["output-json"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "scenarios"
+path = "tests/scenarios/main.rs"
+harness = false

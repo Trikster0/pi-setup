@@ -1,0 +1,72 @@
+name: Application Scenario Gate
+on:
+  workflow_call:
+    inputs:
+      pipeline_repository:
+        type: string
+        required: true
+      pipeline_commit:
+        type: string
+        required: true
+      change:
+        type: string
+        default: ""
+      requirements:
+        type: string
+        default: ""
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SCRIPTS: ${{ github.workspace }}/.pi/scenario-tools/config/skills/dev-pipeline/scripts
+      CHANGE: ${{ inputs.change }}
+      REQUIREMENTS: ${{ inputs.requirements }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check pinned revision and approval
+        env:
+          REVISION: ${{ inputs.pipeline_commit }}
+          APPROVED: ${{ vars.PI_SCENARIO_APPROVAL }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$APPROVED" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.pipeline_repository }}
+          ref: ${{ inputs.pipeline_commit }}
+          path: .pi/scenario-tools
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install project and runner dependencies
+        run: |
+          args=()
+          if [[ -n "$REQUIREMENTS" ]]; then args+=(-r "$REQUIREMENTS"); fi
+          python3 -m pip install -r "$SCRIPTS/scenario-requirements.txt" "${args[@]}"
+      - name: Verify the approved application contract
+        env:
+          PI_SCENARIO_APPROVAL: ${{ vars.PI_SCENARIO_APPROVAL }}
+        run: |
+          args=()
+          if [[ -n "$CHANGE" ]]; then args+=(--change "$CHANGE"); fi
+          python3 "$SCRIPTS/scenario.py" verify "${args[@]}"
+          python3 "$SCRIPTS/scenario.py" drift "${args[@]}"
+      - name: Allure
+        if: always() && hashFiles('reports/allure-results/*-result.json') != ''
+        run: npx --yes allure@3.22.1 generate reports/allure-results -o reports/allure
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: application-scenarios
+          path: |
+            verification/
+            reports/
+          retention-days: 7

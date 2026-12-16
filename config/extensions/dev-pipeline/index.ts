@@ -1,8 +1,9 @@
 // Thin pi binding for the dev-pipeline controller (D1): one tool, no logic of its own.
 // Runtime imports: CONFIG_DIR_NAME + withFileMutationQueue (pi), Type (typebox),
 // StringEnum (pi-ai). Everything else is a type import or a node builtin.
+import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import * as piSdk from "@earendil-works/pi-coding-agent";
@@ -65,13 +66,37 @@ const SPEC_CHECK = fileURLToPath(
   new URL("../../skills/dev-pipeline/scripts/spec_check.py", import.meta.url),
 );
 
+const SCENARIO = fileURLToPath(new URL("../../skills/dev-pipeline/scripts/scenario.py", import.meta.url));
+const SCENARIO_TOOLS = {
+  validate_spec: ["validate", "Проверить Gherkin, связи с UC, REQ и INV"],
+  list_scenarios: ["list", "Показать сценарии проекта"],
+  get_scenario: ["get", "Получить контракт SC-n"],
+  generate_scenario_test: ["generate", "Показать заготовки шагов QA для SC-n без изменения файлов"],
+  run_scenario: ["run", "Запустить SC-n с записью трассы"],
+  get_scenario_trace: ["trace", "Прочитать фактическую трассу SC-n"],
+  analyze_impact: ["impact", "Подобрать сценарии для локальной перепроверки"],
+  check_spec_drift: ["drift", "Сверить результаты с текущими входными данными"],
+  get_scenario_code: ["code", "Показать наблюдавшиеся функции SC-n"],
+  generate_regression_test: ["regression", "Подготовить теги BUG-n и шаги для подтверждения дефекта SC-n"],
+  verify_acceptance: ["verify", "Запустить все сценарии с проверкой контракта и инвариантов"],
+} as const;
+
+function scenarioEnabled(cwd: string): boolean {
+  return ["scenarios.yaml", "scenarios.lock.json", "features"].some((name) =>
+    existsSync(join(cwd, "spec", name)));
+}
+
+function scenarioPython(): string {
+  return process.env.PI_SCENARIO_PYTHON || "python3";
+}
+
 // gatesExit is deliberately absent (R4): only the real check_gates.py exit code decides.
 const StateParams = Type.Object({
   action: StringEnum(["init", "show", "switch", "request_approval", "advance"] as const),
   task: Type.Optional(Type.String({ description: "Задача (init): идентификатор изменения, каталог spec/changes/<task>" })),
   mode: Type.Optional(StringEnum(["quick", "standard", "full"] as const)),
   track: Type.Optional(StringEnum(["exploration", "engineering"] as const)),
-  kind: Type.Optional(StringEnum(["plan_and_spec", "plan", "spec"] as const)),
+  kind: Type.Optional(StringEnum(["plan_and_spec", "plan", "spec", "scenarios"] as const)),
   goal: Type.Optional(Type.String({ description: "Цель исследования для подтверждения плана" })),
   boundaries: Type.Optional(Type.String({ description: "Границы исследования для подтверждения плана" })),
   success_criteria: Type.Optional(Type.String({ description: "Критерии успеха исследования для подтверждения плана" })),
@@ -161,7 +186,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
   // never sees them until the user asks for the pipeline — `/dev-pipeline`,
   // `/skill:dev-pipeline`, or a phrase like «работай по dev-pipeline» in the raw input
   // (the `input` event fires before skill and template expansion).
-  const PIPELINE_TOOLS = ["pipeline_state", "pipeline_gate", "pipeline_check"] as const;
+  const PIPELINE_TOOLS = ["pipeline_state", "pipeline_gate", "pipeline_check", ...Object.keys(SCENARIO_TOOLS)] as const;
   const ACTIVATION = /\/dev-pipeline\b|\/skill:dev-pipeline\b|по\s+dev-pipeline/i;
 
   pi.on("input", (event) => {
@@ -185,7 +210,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
       const detail = error instanceof Error ? error.message : String(error);
       return { block: true, reason: `dev-pipeline: guard не смог прочитать состояние (${detail})` };
     }
-    const decision = decideDispatch(state, toolName, input);
+    const decision = decideDispatch(state, toolName, input, Boolean(state?.scenarioApproval) || scenarioEnabled(ctx.cwd));
     return decision.block ? decision : undefined;
   });
 
@@ -230,7 +255,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
 
           case "request_approval": {
             const { kind } = params;
-            if (!kind) return refuse("request_approval требует kind (plan_and_spec|plan|spec)");
+            if (!kind) return refuse("request_approval требует kind (plan_and_spec|plan|spec|scenarios)");
             if (!ctx.hasUI) {
               return refuse(
                 "request_approval недоступен: подтверждение запрашивается у пользователя через " +
@@ -239,6 +264,28 @@ export default function devPipelineController(pi: ExtensionAPI): void {
             }
             const state = current();
             if (!state) return refuse(`нет активной задачи: файл ${statePath} отсутствует`);
+            if (kind === "scenarios") {
+              const reviewed = await pi.exec(scenarioPython(), [SCENARIO, "review", "--change", state.task], { cwd: ctx.cwd });
+              if (reviewed.code !== 0) return refuse(reviewed.stderr || reviewed.stdout);
+              const { sha256 } = JSON.parse(reviewed.stdout);
+              if (!/^[a-f0-9]{64}$/.test(sha256)) return refuse("Некорректный хеш критериев");
+              const accepted = await ctx.ui.confirm(
+                "Независимая проверка критериев приёмки",
+                "Задача " + state.task + ". Проверены изменения тестов, удалённые сценарии и основания RED или исходного PASS?\n" + reviewed.stdout,
+              );
+              if (!accepted) return refuse("Критерии не одобрены");
+              return await exclusive(statePath, async () => {
+                const latest = current();
+                if (latest?.task !== state.task || latest.created_at !== state.created_at)
+                  return refuse("Задача изменилась во время подтверждения");
+                const lock = readFileSync(join(ctx.cwd, "spec", "scenarios.lock.json"));
+                if (createHash("sha256").update(lock).digest("hex") !== sha256)
+                  return refuse("Критерии изменились во время подтверждения");
+                const next = { ...latest, scenarioApproval: sha256, updated_at: new Date().toISOString() };
+                saveState(statePath, next);
+                return report({ ok: true, state: next });
+              });
+            }
             let experiment = "";
             if (state.track === "exploration" && (kind === "plan" || kind === "plan_and_spec")) {
               const { goal, boundaries, success_criteria } = params;
@@ -283,6 +330,11 @@ export default function devPipelineController(pi: ExtensionAPI): void {
               await runQueued(statePath, () => exclusive(statePath, async () => {
                 const state = current();
                 if (!state) return { ok: false, reason: `нет активной задачи: файл ${statePath} отсутствует` };
+                const scenarios = Boolean(state.scenarioApproval) || scenarioEnabled(ctx.cwd);
+                if (state.stage === "architecture" && scenarios) {
+                  const ready = await pi.exec(scenarioPython(), [SCENARIO, "ready", "--change", state.task, "--pi"], { cwd: ctx.cwd });
+                  if (ready.code !== 0) return { ok: false, reason: "Scenario QA: " + (ready.stderr || ready.stdout) };
+                }
                 let gatesExit: number | undefined;
                 if (state.stage === "verification") {
                   const ledger = join(ctx.cwd, CONFIG_DIR_NAME, "gates.jsonl");
@@ -301,6 +353,10 @@ export default function devPipelineController(pi: ExtensionAPI): void {
                       gatesExit = spec.code;
                     }
                   }
+                }
+                if (state.stage === "verification" && gatesExit === 0 && scenarios) {
+                  const gate = await pi.exec(scenarioPython(), [SCENARIO, "verify", "--change", state.task, "--pi"], { cwd: ctx.cwd });
+                  if (gate.code !== 0) return { ok: false, reason: "Scenario Gate: " + (gate.stderr || gate.stdout) };
                 }
                 const applied = applyAdvance(state, gatesExit);
                 if (applied.ok) saveState(statePath, applied.state);
@@ -428,7 +484,11 @@ export default function devPipelineController(pi: ExtensionAPI): void {
               : "артефакты спеки: intent.md и дельта на месте",
           );
         }
-        const failed = checked.code !== 0 || (spec !== null && spec.code !== 0) || broken.length > 0 || missing.length > 0;
+        const scenarios = (state.scenarioApproval || scenarioEnabled(ctx.cwd))
+          ? await pi.exec(scenarioPython(), [SCENARIO, "drift", "--change", state.task, "--pi"], { cwd: ctx.cwd })
+          : null;
+        if (scenarios) lines.push("Scenario Gate: " + (scenarios.stdout || scenarios.stderr));
+        const failed = (scenarios !== null && scenarios.code !== 0) || checked.code !== 0 || (spec !== null && spec.code !== 0) || broken.length > 0 || missing.length > 0;
         return {
           content: [{ type: "text", text: lines.join("\n") }],
           details: {
@@ -438,6 +498,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
             output,
             specExit: spec?.code ?? null,
             specOutput,
+            scenarioExit: scenarios?.code ?? null,
             reviews: broken,
             missingArtifacts: missing,
           },
@@ -451,4 +512,33 @@ export default function devPipelineController(pi: ExtensionAPI): void {
       }
     },
   });
+
+  for (const [name, [action, description]] of Object.entries(SCENARIO_TOOLS)) {
+    pi.registerTool({
+      name, label: name, description, defaultActive: false,
+      parameters: Type.Object({
+        id: Type.Optional(Type.String({ pattern: "^SC-[0-9]+$" })),
+        bug: Type.Optional(Type.String({ pattern: "^BUG-[0-9]+$" })),
+      }),
+      async execute(_callId, params, signal, _update, ctx) {
+        const path = join(ctx.cwd, CONFIG_DIR_NAME, "pipeline-state.json");
+        try {
+          return await exclusive(path, async () => {
+            const state = loadState(path);
+            if (!state) return refuse("нет активной задачи");
+            const args = [SCENARIO, action, ...(params.id ? [params.id] : []),
+              "--change", state.task, "--pi", ...(params.bug ? ["--bug", params.bug] : [])];
+            const run = await pi.exec(scenarioPython(), args, { cwd: ctx.cwd, signal });
+            const output = [run.stdout, run.stderr].filter(Boolean).join("\n");
+            return {
+              content: [{ type: "text" as const, text: output }],
+              details: { task: state.task, exit: run.code }, isError: run.code !== 0,
+            };
+          });
+        } catch (error) {
+          return refuse(String(error));
+        }
+      },
+    });
+  }
 }

@@ -1,0 +1,16 @@
+{
+  "contract": "b4c04fc2484e54a8acb77ba670840675e2f484b74362400c0e2c42b94c2c8586",
+  "evidence": {
+    "SC-001": {
+      "code": "937c508bb0bd0bf3012eb5094017894ba801831e3bebf1adb4b69904a36af806",
+      "environment": "da5675ba6a7ab8a3751745c31d530533e6421e75058edb407c78c3c403e00d78",
+      "kind": "existing",
+      "reason": "Демонстрационный пример с проверкой 10 + 5 = 15 и одного вызова Пополнение",
+      "test": "tests/scenarios/test_balance.py::test_пополнение_на_пять_рублей"
+    }
+  },
+  "retired": [],
+  "scenarios": [
+    "SC-001"
+  ]
+}

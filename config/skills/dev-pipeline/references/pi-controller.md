@@ -19,3 +19,9 @@ The controller records state and approvals; it is discipline, not a sandbox.
 - `pipeline_check` checks the structure of review reports, not their verdicts; `advance` does
   not check review reports at all. Neither replaces manual acceptance: the lead resolves or
   escalates findings.
+
+## Scenario tools
+
+Explicit activation also enables validate_spec, list_scenarios, get_scenario, generate_scenario_test, run_scenario, get_scenario_trace, analyze_impact, check_spec_drift, get_scenario_code, generate_regression_test and verify_acceptance. Use id=SC-n and bug=BUG-n where needed. Tools use the current task and PI_SCENARIO_PYTHON (default python3). pipeline_check checks drift. The final advance runs verify when the project has a scenario config, lock or feature directory. Keep using the ledger.
+
+In scenario projects dispatch QA at architecture once required approvals are recorded. Keep implementation agents blocked until the transition. Use request_approval with kind=scenarios to review a frozen candidate in Pi. A changed lock invalidates approval. The controller checks ready before implementation and verify before done. For external CI use the independently reviewed digest as specified in acceptance-contract.md.

@@ -6,3 +6,10 @@ node_modules/
 .DS_Store
 __pycache__/
 *.pyc
+
+.venv/
+.ruff_cache/
+.pytest_cache/
+examples/*/reports/
+examples/*/verification/
+examples/rust/target/

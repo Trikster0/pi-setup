@@ -102,3 +102,5 @@ For a confirmed product defect, explain it without assuming the reader knows the
 
 Do not report your own uncertainty as a defect, and do not soften a real defect into a vague
 suspicion: either it has evidence, or it is explicitly an open question.
+
+For Gherkin projects, own acceptance bindings, fixtures and assertions. Reuse shared steps, review missing examples and capture the intended failing assertion for new behavior. Keep the approved contract separate from implementation. Follow references/test-generation-contract.md.

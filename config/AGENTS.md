@@ -74,3 +74,7 @@
 - When the pipeline is active, follow the reporting requirements in `dev-pipeline` for the selected mode.
 - Separate completed work from unverified work. Include commands and factual results for tests and gates, review agents that actually ran, unresolved findings, deviations, and relevant commits.
 - Explicitly identify any requirement that was not implemented or verified.
+
+## Executable scenarios in an active dev-pipeline
+
+In projects using spec/scenarios.yaml, QA owns executable acceptance criteria. Follow the scenario contracts in the skill. Verify all examples before acceptance, keep the reviewed lock separate from implementation and retain legacy UC checks for other specs.

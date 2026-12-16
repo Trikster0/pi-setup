@@ -307,11 +307,13 @@ test("a running gate prevents switching across controller calls", async () => {
 
 // --- T12: factory registration shape ----------------------------------------
 
-test("T12: фабрика регистрирует три инструмента S2; результаты content+details", async () => {
+test("T12: фабрика регистрирует инструменты контроллера; результаты content+details", async () => {
   assert.deepEqual(
     [...tools.keys()],
-    ["pipeline_state", "pipeline_gate", "pipeline_check"],
-    "S2 регистрирует три инструмента",
+    ["pipeline_state", "pipeline_gate", "pipeline_check", "validate_spec", "list_scenarios",
+      "get_scenario", "generate_scenario_test", "run_scenario", "get_scenario_trace", "analyze_impact",
+      "check_spec_drift", "get_scenario_code", "generate_regression_test", "verify_acceptance"],
+    "набор инструментов",
   );
   const h = setup();
   const initRes = await h.run({ action: "init", task: "t12-task", mode: "quick", track: "engineering" });
@@ -906,7 +908,9 @@ async function emitInput(text: string): Promise<void> {
 }
 
 test("pipeline tools hidden by default, activated only by an explicit dev-pipeline request", async () => {
-  const names = ["pipeline_state", "pipeline_gate", "pipeline_check"];
+  const names = ["pipeline_state", "pipeline_gate", "pipeline_check", "validate_spec", "list_scenarios",
+      "get_scenario", "generate_scenario_test", "run_scenario", "get_scenario_trace", "analyze_impact",
+      "check_spec_drift", "get_scenario_code", "generate_regression_test", "verify_acceptance"];
   for (const name of names) {
     assert.equal(tools.get(name)?.defaultActive, false, `${name} зарегистрирован неактивным`);
     assert.ok(!activeTools.includes(name), `${name} не активен до запроса`);
@@ -1987,4 +1991,56 @@ test("uc5s4: отказ spec_check блокирует завершение ис�
   }
   assert.ok(!done.isError, `зелёная дельта не блокирует done: ${resultText(done)}`);
   assert.equal(h.readState().stage, "done", "исследование завершено после зелёной проверки дельты");
+});
+
+test("Scenario Gate blocks done on failed verification and checks drift", async (t) => {
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "contract", mode: "quick", track: "engineering" });
+  mkdirSync(join(h.cwd, "spec"));
+  writeFileSync(join(h.cwd, "spec/scenarios.yaml"), "runner: python");
+  writeFileSync(h.statePath, JSON.stringify({ ...h.readState(), stage: "verification" }));
+  const original = pi.exec;
+  try {
+    pi.exec = async (cmd, args, opts) => args[0].endsWith("scenario.py")
+      ? { code: 1, stderr: args.slice(1).join(" "), stdout: "" } : original(cmd, args, opts);
+    const check = await h.runNamed("pipeline_check", {});
+    assert.equal(check.details.scenarioExit, 1);
+    assert.ok(check.isError);
+    const advance = await h.run({ action: "advance" });
+    assert.match(advance.content[0].text, /verify --change contract/);
+    assert.equal(h.readState().stage, "verification");
+    const run = await h.runNamed("run_scenario", { id: "SC-001" });
+    assert.match(run.content[0].text, /run SC-001 --change contract/);
+  } finally { pi.exec = original; }
+});
+
+test("Scenario QA before implementation, independent confirmation and lock replacement", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "proof", mode: "standard", track: "engineering" });
+  mkdirSync(join(h.cwd, "spec"));
+  const lock = join(h.cwd, "spec/scenarios.lock.json");
+  writeFileSync(lock, "candidate");
+  await h.run({ action: "advance" });
+  await h.run({ action: "request_approval", kind: "plan" });
+  assert.equal((await emitToolCall(toolCall("subagent", { agent: "qa" }), h.cwd))?.block, undefined);
+  for (const agent of ["worker", "python-developer", "rust-developer"]) {
+    assert.ok((await emitToolCall(toolCall("subagent", { tasks: [{ agent: "qa" }, { agent }] }), h.cwd))?.block);
+  }
+  h.setExec({code: 2, stdout: "", stderr: "нет одобрения"});
+  assert.ok((await h.run({action:"advance"})).isError);
+  const sha256 = createHash("sha256").update("candidate").digest("hex");
+  h.setExec({code: 0, stdout: JSON.stringify({sha256}), stderr: ""});
+  const confirm = h.ctx.ui.confirm;
+  h.ctx.ui.confirm = async () => { writeFileSync(lock, "other"); return true; };
+  assert.ok((await h.run({action:"request_approval",kind:"scenarios"})).isError);
+  assert.equal(h.readState().scenarioApproval, undefined);
+  h.ctx.ui.confirm = confirm;
+  writeFileSync(lock, "candidate");
+  assert.ok(!(await h.run({action:"request_approval",kind:"scenarios"})).isError);
+  assert.equal(h.readState().scenarioApproval, sha256);
+  assert.ok(!(await h.run({action:"advance"})).isError);
+  assert.equal(h.readState().stage,"implementation");
 });

@@ -1,0 +1,16 @@
+{
+  "contract": "ce6f64b5dcd86a23ad4a8cde7abd38999b3864a06094c96996d76c74ad27e371",
+  "evidence": {
+    "SC-001": {
+      "code": "46327ffcbf95a204829fe75cf4e8e9bb5964b71db7e6ee7b90f494260c2da5b1",
+      "environment": "93c5074bfb32b60159c7309a1694515fd594d7031cb5469f007457af0d678469",
+      "kind": "existing",
+      "reason": "Демонстрационный пример с проверкой 10 + 5 = 15 и одного вызова Пополнение",
+      "test": "scenarios::SC-001"
+    }
+  },
+  "retired": [],
+  "scenarios": [
+    "SC-001"
+  ]
+}

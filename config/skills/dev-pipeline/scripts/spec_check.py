@@ -110,8 +110,8 @@ def parse_delta(text, path):
             name = field.group(1).strip()
             value = field.group(2).strip()
             if name:
-                if name == "Автотесты" and name in current["fields"]:
-                    problems.append(f"{path}:{number}: поле «Автотесты» объявлено дважды")
+                if name in ("Автотесты", "Gherkin") and name in current["fields"]:
+                    problems.append(f"{path}:{number}: поле «{name}» объявлено дважды")
                 current["fields"][name] = value
     return blocks, problems
 
@@ -174,7 +174,12 @@ def check_blocks(blocks, base, capability, tests, allow_open_questions,
         priority = block["fields"].get("Критичность", "").strip().lower()
         if op != "REMOVED" and priority and priority not in PRIORITIES:
             problems.append(f"{where}: Критичность «{priority}» вне critical|major|minor")
-        if op in ("ADDED", "MODIFIED") and not block["scenarios"]:
+        if "Gherkin" in block["fields"]:
+            refs = [x.strip() for x in block["fields"]["Gherkin"].split(",")]
+            if (not all(re.fullmatch(r"SC-\d+", x) for x in refs) or len(refs) != len(set(refs))
+                    or block["scenarios"] or "Автотесты" in block["fields"] or op == "REMOVED"):
+                problems.append(f"{where}: неверные или смешанные ссылки Gherkin")
+        elif op in ("ADDED", "MODIFIED") and not block["scenarios"]:
             problems.append(f"{where}: у {op} {uc_id} нет ни одного сценария — "
                             f"добавь строку `- {uc_id}.S1 <условие> → <наблюдаемый исход>`")
         selected = None
@@ -372,7 +377,8 @@ def render_block(block):
     for name, value in block["fields"].items():
         if name != BASE_FIELD:  # the binding belongs to the delta, not to the current truth
             out.append(f"- **{name}**: {value}")
-    out.append("### Сценарии")
+    if "Gherkin" not in block["fields"]:
+        out.append("### Сценарии")
     for scenario in block["scenarios"]:
         out.append(f"- {scenario['uc']}.S{scenario['number']} {scenario['text']}")
     return "\n".join(out)
@@ -422,6 +428,9 @@ def run(change, root=None, effective=False, allow_open_questions=False,
         if effective:
             print(f"# spec/{capability}.md (с изменением {change})")
             print(effective_text(root, change, capability, blocks, base_sections))
+    if any("Gherkin" in b["fields"] for _, blocks, _ in touched for b in blocks):
+        if not (root / "spec/scenarios.yaml").is_file():
+            problems.append("Gherkin требует spec/scenarios.yaml и Scenario Gate")
     if mode in STRICT_MODES and not touched:
         problems.append(f"{change_dir}: нужна хотя бы одна дельта с блоком UC")
     if problems:
