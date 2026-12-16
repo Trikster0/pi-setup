@@ -134,6 +134,13 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
             raise
         locked = False
     if action == "ready":
+        # Pi calls ready only at the architecture -> implementation boundary.
+        # Later verification must allow the implementation to change this hash.
+        if pi:
+            require(
+                all(item["code"] == version["code"] for item in lock["evidence"].values()),
+                "Файлы изменены после freeze до implementation. Сверьте изменения с исходным прогоном QA.",
+            )
         print("QA: критерии одобрены", approved)
         return 0
     if action in ("run", "verify"):

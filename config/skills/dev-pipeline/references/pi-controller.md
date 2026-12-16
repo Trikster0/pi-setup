@@ -14,6 +14,20 @@ The controller records state and approvals; it is discipline, not a sandbox.
 - A currently running Pi must `/reload` before it can use a changed extension or skill. Do
   not claim a live runtime was updated until this actually happened.
 
+## Source changes and concurrent tools
+
+During `requirements` and `architecture`, Pi permits direct `edit` and `write` only inside
+`spec/` and `tests/` without symlinks. Prepare the acceptance tests there. Wait for
+`stage=implementation` before changing application files by any means. The hook does not
+intercept arbitrary shell commands. For scenario projects, the transition also compares
+the current project fingerprint with the one recorded at freeze. If it differs, inspect
+the changes and restore the reviewed baseline or repeat QA and approval as appropriate.
+
+Scenario calls in one Pi process share a per-project queue with gates and state changes.
+Independent reads can be submitted together. Wait for dependencies such as a completed
+run before freezing evidence. A task switch during a running gate is refused. A lock held
+by another process still requires checking the active controller before retrying.
+
 ## Controller checks are not acceptance (Stage 5)
 
 - `pipeline_check` checks the structure of review reports, not their verdicts; `advance` does

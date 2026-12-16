@@ -11,6 +11,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2041,6 +2042,81 @@ test("Scenario QA before implementation, independent confirmation and lock repla
   writeFileSync(lock, "candidate");
   assert.ok(!(await h.run({action:"request_approval",kind:"scenarios"})).isError);
   assert.equal(h.readState().scenarioApproval, sha256);
+  const edit = toolCall("edit", { path: "src/shipping.py" });
+  assert.equal((await emitToolCall(edit, h.cwd))?.block, true);
   assert.ok(!(await h.run({action:"advance"})).isError);
   assert.equal(h.readState().stage,"implementation");
+  assert.equal(await emitToolCall(edit, h.cwd), undefined);
+});
+
+test("edit/write wait for implementation even after approval, with spec and QA paths available", async (t) => {
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  const call = (name: string, path: string) => emitToolCall(toolCall(name, { path }), h.cwd);
+  const source = join(h.cwd, "src/shipping.py");
+  mkdirSync(join(h.cwd, "tests"));
+  symlinkSync("../src", join(h.cwd, "tests/alias"), "dir");
+  assert.equal(await call("edit", source), undefined);
+  await h.run({ action: "init", task: "shipping", mode: "standard", track: "engineering" });
+  await h.run({ action: "request_approval", kind: "plan" });
+  for (const stage of ["requirements", "architecture"]) {
+    assert.equal(h.readState().stage, stage);
+    for (const name of ["edit", "write"]) {
+      for (const path of [source, "src/shipping.py", "spec/../shipping.py", "tests/alias/shipping.py", ".pi/pipeline-state.json"]) {
+        const denied = await call(name, path);
+        assert.equal(denied?.block, true, name + " " + path);
+        assert.match(denied.reason, /implementation/);
+      }
+      for (const path of ["spec/features/shipping.feature", join(h.cwd, "tests/scenarios/test_shipping.py")]) {
+        assert.equal(await call(name, path), undefined);
+      }
+    }
+    assert.equal(await call("read", source), undefined);
+    await h.run({ action: "advance" });
+  }
+  assert.equal(h.readState().stage, "implementation");
+  assert.equal(await call("edit", source), undefined);
+  assert.equal(await call("write", source), undefined);
+  writeFileSync(h.statePath, "broken");
+  assert.equal((await call("write", source))?.block, true);
+});
+
+test("parallel scenarios and checks queue by project and recover after errors", async (t) => {
+  const h = setup();
+  const other = setup();
+  const original = pi.exec;
+  t.after(() => {
+    pi.exec = original;
+    for (const project of [h, other]) rmSync(project.cwd, { recursive: true, force: true });
+  });
+  for (const project of [h, other]) {
+    await project.run({ action: "init", task: "shipping", mode: "standard", track: "engineering" });
+  }
+  const seen: string[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  pi.exec = async (_cmd, args, opts) => {
+    if (opts.cwd === h.cwd) {
+      seen.push(args[2]);
+      if (args[2] === "SC-001") await wait;
+      if (args[2] === "SC-002") throw new Error("runner failure");
+    }
+    return { code: 0, stdout: args[2], stderr: "" };
+  };
+  const batch = Promise.all(["SC-001", "SC-002", "SC-003"].map(id => h.runNamed("get_scenario", { id })));
+  const check = h.runNamed("pipeline_check", {});
+  try {
+    assert.ok(!(await other.runNamed("get_scenario", { id: "SC-004" })).isError);
+  } finally { release(); }
+  const results = await batch;
+  assert.ok(!results[0].isError);
+  assert.match(results[1].content[0].text, /runner failure/);
+  assert.ok(!results[2].isError);
+  assert.ok(!(await check).isError);
+  assert.deepEqual(seen.slice(0, 3), ["SC-001", "SC-002", "SC-003"]);
+  assert.ok(!existsSync(h.statePath + ".lock"));
+  mkdirSync(h.statePath + ".lock");
+  const conflict = await h.runNamed("run_scenario", { id: "SC-001" });
+  assert.match(conflict.content[0].text, /контроллер занят/);
+  assert.ok(existsSync(h.statePath + ".lock"));
 });
