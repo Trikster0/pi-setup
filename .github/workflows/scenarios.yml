@@ -21,11 +21,15 @@ jobs:
       - run: python3 -m pytest -q config/skills/dev-pipeline/tests
       - run: node --experimental-strip-types --import ./config/extensions/dev-pipeline/pi-stub-hooks.mjs --test config/extensions/dev-pipeline/*.test.ts config/skills/dev-pipeline/tests/*.test.mjs
       - name: pytest-bdd
-        working-directory: examples/python
         run: |
-          export PI_SCENARIO_APPROVAL="$(cat ../approvals/python.sha256)"
-          python3 "$SCRIPTS/scenario.py" verify
-          python3 "$SCRIPTS/scenario.py" drift
+          for project in python shipping inventory; do
+            (
+              cd "examples/$project"
+              export PI_SCENARIO_APPROVAL="$(cat "../approvals/$project.sha256")"
+              python3 "$SCRIPTS/scenario.py" verify
+              python3 "$SCRIPTS/scenario.py" drift
+            )
+          done
       - name: Cucumber Rust
         working-directory: examples/rust
         run: |
@@ -40,7 +44,7 @@ jobs:
       - name: Allure
         if: always()
         run: |
-          for project in examples/python examples/rust; do
+          for project in examples/python examples/rust examples/shipping examples/inventory; do
             if test -d "$project/reports/allure-results"; then
               npx --yes allure@3.22.1 generate "$project/reports/allure-results" -o "$project/reports/allure"
             fi
