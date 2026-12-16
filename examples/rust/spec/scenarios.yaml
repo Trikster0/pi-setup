@@ -1,0 +1,2 @@
+runner: rust
+environment: local-v1

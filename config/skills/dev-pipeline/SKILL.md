@@ -125,6 +125,17 @@ extension or skill; do not claim a live runtime was updated until this actually 
 controller is discipline, not a sandbox. Approval fields, legacy states, and what controller
 checks do not verify: `references/pi-controller.md`.
 
+## Executable scenarios in stages 2–6
+
+For stable business scenarios use the executable profile when requested or present.
+Use references/scenario-contract.md and workflows/scenario-development.md.
+Every selected Gherkin example requires independent QA and an immutable reviewed contract
+before implementation (references/test-generation-contract.md). Capture RED for new behavior.
+Use workflows/specification-update.md for contract changes and workflows/regression-verification.md
+to turn review findings into permanent examples. Inspect references/traceability-contract.md
+and references/observability-contract.md when diagnosing runs. At verification follow
+references/acceptance-contract.md in addition to the ledger. A text identifier cannot replace execution.
+
 ## Stage 3 — implementation and experiments
 
 Select the verification strategy in `references/testing.md`: test-first for known stable

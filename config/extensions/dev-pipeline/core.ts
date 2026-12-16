@@ -19,6 +19,7 @@ export interface State {
   stage: Stage;
   created_at: string;
   updated_at: string;
+  scenarioApproval?: string;
   approvals: { plan: string | null; spec: string | null };
 }
 
@@ -79,6 +80,7 @@ function isState(value: unknown): value is State {
     (state.track === undefined || state.track === "exploration" || state.track === "engineering") &&
     typeof state.created_at === "string" &&
     typeof state.updated_at === "string" &&
+    (state.scenarioApproval === undefined || (typeof state.scenarioApproval === "string" && /^[a-f0-9]{64}$/.test(state.scenarioApproval))) &&
     typeof approvals === "object" &&
     approvals !== null &&
     isApprovalOrNull(approvals.plan) &&
@@ -287,19 +289,22 @@ function collectAgents(container: unknown, names: string[]): void {
  * R6/R9 transition guard (D5). The caller loads `state` (null when no task file exists)
  * and owns the fail-closed path for a damaged file; this function only decides.
  */
-export function decideDispatch(state: State | null, toolName: string, input: unknown): Dispatch {
+export function decideDispatch(state: State | null, toolName: string, input: unknown, scenarios = false): Dispatch {
   if (state === null) return { block: false };
   if (!GUARDED_TOOLS.includes(toolName)) return { block: false };
-  if (state.mode === "quick" && state.track !== "exploration") return { block: false };
+  if (!scenarios && state.mode === "quick" && state.track !== "exploration") return { block: false };
   // A management/control call (`action`) is not a dispatch and is never refused.
   if (isRecord(input) && input.action !== undefined) return { block: false };
   const names: string[] = [];
   collectAgents(input, names);
   if (isRecord(input)) collectAgents(input.args, names);
-  const agent = names.find((name) => GATED_AGENTS.includes(name));
-  if (agent === undefined) return { block: false };
   // `== null`, not `=== null`: a missing key is not a granted approval (M1b/T20).
   const missing = requiredApprovals(state).filter((kind) => state.approvals[kind] == null);
+  const agent = names.find((name) => {
+    if (scenarios && name === "qa" && state.stage === "architecture" && missing.length === 0) return false;
+    return GATED_AGENTS.includes(name) || (scenarios && ["rust-developer", "python-developer"].includes(name));
+  });
+  if (agent === undefined) return { block: false };
   const earlyStage = GATED_STAGES.includes(state.stage);
   if (!earlyStage && missing.length === 0) return { block: false };
   const why = earlyStage

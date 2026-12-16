@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scenario Explorer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#163037;background:#f2f5f4;font:15px/1.55 system-ui}header{background:#102e36;color:white;padding:28px 5%}header div,main{max-width:1220px;margin:auto}h1{font-size:23px;margin:0 0 6px}h2{font-size:21px;margin:10px 0}h3{margin:24px 0 6px;font-size:16px}main{display:grid;grid-template-columns: minmax(240px,28%) minmax(0,1fr);gap:20px;padding:24px}aside,article{background:white;border:1px solid #dfe6e4;border-radius:12px;padding:20px}article{overflow-wrap:anywhere}input,select,button{padding:10px;border-radius:7px;border:1px solid #cbd9d6;background:white;color:inherit;font:inherit}input,select,aside button{width:100%;margin-bottom:8px;text-align:left}button{cursor:pointer}button:hover,button[aria-current=true]{border-color:#008576;background:#edf8f6}#run{background:#006b5f;color:white;float:right}button:disabled{opacity:.6}small,summary{color:#567076}summary{cursor:pointer}b{color:#a63d22}.passed{color:#007361}.stale,.missing{color:#946009}section{border-top:1px solid #e4e9e8;padding:10px 0}progress{width:100%;height:7px;accent-color:#008576}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f6f5;padding:12px;border-radius:5px}#alerts{color:#ffd7b7}code{font:13px monospace} @media(max-width:720px){main{grid-template-columns:1fr;padding:12px}aside{max-height:300px;overflow:auto}}
+</style>
+<header><div><h1>Scenario Explorer</h1><div id="metrics"></div><div id="alerts"></div></div></header>
+<main><aside><input type="search" placeholder="ID, название, требование" aria-label="Поиск"><select aria-label="Статус"><option value="">Все статусы</option></select><nav></nav></aside><article></article></main>
+<script>
+const data=/*DATA*/, cases=Object.values(data.scenarios), m=data.metrics
+const $=q=>document.querySelector(q), panel=$('article')
+const states={passed:'Пройден',failed:'Нарушение',stale:'Устарел',missing:'Нет проверки',error:'Ошибка'}
+function el(parent,tag,text,cls){const node=document.createElement(tag);node.textContent=text;node.className=cls||'';parent.append(node);return node}
+$('#metrics').textContent='Пройдено '+m.passed+' из '+m.total+'   ·   Проверено инвариантов '+m.confirmed_invariants+' из '+m.invariants+'   ·   '+(data.version.commit||data.version.code).slice(0,12)
+$('#alerts').textContent=data.errors.join(' · ')
+for(const key of Object.keys(m.counts))el($('select'),'option',states[key]).value=key
+let selected=location.hash.substring(1)||cases[0].id
+function draw(){
+ const q=$('input').value.toLowerCase(), status=$('select').value
+ const list=cases.filter(c=>(!status||c.status===status)&&[c.id,c.name,c.uc,...c.bugs,...Object.keys(c.invariants),...Object.keys(c.requirements)].join(' ').toLowerCase().includes(q))
+ const nav=$('nav');nav.replaceChildren();panel.replaceChildren()
+ const c=list.find(c=>c.id===selected)||list[0]
+ if(!c){panel.textContent='Сценарии не найдены';return}
+ for(const item of list){const b=el(nav,'button','');el(b,'b',item.id+'  ·  '+states[item.status],item.status);el(b,'div',item.name);b.setAttribute('aria-current',String(item===c));b.onclick=()=>{selected=item.id;location.hash=selected;draw()}}
+ const r=c.run
+ if(location.hostname==='127.0.0.1'&&location.pathname==='/'){
+ const run=el(panel,'button','Запустить');run.id='run';run.onclick=async()=>{run.disabled=true;run.textContent='Запуск…';try{const res=await fetch('/run/'+c.id,{method:'POST',headers:{'X-Scenario':'run'}});if(!res.ok)throw Error();location.hash=c.id;location.reload()}catch{run.textContent='Ошибка запуска';run.disabled=false}}}
+ el(panel,'b',c.id+'  ·  '+states[c.status],c.status);el(panel,'h2',c.name)
+ el(panel,'small',c.uc+' · '+c.goal+' · '+c.file+':'+c.line)
+ for(const [id,title] of Object.entries(c.requirements))el(panel,'div',id+' · '+title)
+ if(c.bugs.length)el(panel,'div',c.bugs.join(', '))
+ for(const err of r.errors||[])el(panel,'b',err)
+ el(panel,'h3','Ожидаемые шаги и результат последнего запуска')
+ c.steps.forEach((s,i)=>{const actual=r.steps?.[i];const row=el(panel,'section','');el(row,'b',actual?states[actual.status]||actual.status:'Нет данных',actual?.status||'missing');el(row,'span','  ·  '+s.text)})
+ if(r.trace_id){
+ el(panel,'h3','Трасса · '+r.duration_ms+' мс с запуском процесса')
+ el(panel,'code',r.trace_id)
+ const spans=r.spans.filter(s=>s.kind!=='scenario'),max=Math.max(1,...spans.map(s=>s.duration_ns))
+ for(const s of spans){const row=el(panel,'section','');el(row,'div',(s.component||'Приложение')+' → '+s.name+' · '+(s.duration_ns/1e6).toFixed(2)+' мс');const bar=el(row,'progress','');bar.max=max;bar.value=s.duration_ns;if(s['code.function.name'])el(row,'code',s['code.function.name'])}
+ el(panel,'h3','Тест и наблюдавшиеся вызовы');el(panel,'code',r.test||'Нет данных');for(const [file,symbol,line] of r.calls)el(panel,'div',file+':'+line+' · '+symbol)
+ }
+ for(const [name,value] of [['Инварианты',c.invariants],['Версии входных данных',r.version||data.version]]){const d=el(panel,'details','');el(d,'summary',name);el(d,'pre',JSON.stringify(value,null,2))}
+}
+$('input').oninput=draw;$('select').onchange=draw;draw()
+</script></html>

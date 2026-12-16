@@ -1,0 +1,5 @@
+# Scenario test ownership
+
+QA owns executable acceptance tests, fixtures and expected values. Use the approved feature and public interfaces. Reuse shared step definitions from the project. `generate_scenario_test` emits candidate bindings for a single scenario. Select only missing steps, replace every stub with an independently derived check and run the real BDD framework. Never copy a stub as evidence. Python bindings belong in tests/scenarios with reusable fixtures in conftest.py. Rust uses a harness-free Cargo test target named scenarios with Cucumber's JSON writer to SCENARIO_RESULT.
+
+For new behavior or a reported defect record the failing assertion and its intended cause. A broken runner, missing fixture, skipped test or pending step is not a valid RED. For existing working behavior record a passing baseline and review the sensitivity of the oracle. Follow project policy for mutation testing. Review the diff of the contract separately and freeze before production work. Implementation authors must not edit the contract, fixtures, bindings or lock in that phase. Return a faulty check to QA with evidence.

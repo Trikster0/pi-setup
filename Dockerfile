@@ -9,7 +9,7 @@ ENV PI_CODING_AGENT_DIR=/opt/pi-config \
     DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl fd-find git less openssh-client python3 ripgrep tmux \
+      bash ca-certificates curl fd-find git less openssh-client python3 python3-venv ripgrep tmux \
     && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g --ignore-scripts --no-fund --no-audit \
@@ -17,6 +17,10 @@ RUN npm install -g --ignore-scripts --no-fund --no-audit \
 
 # Обвязка: агенты, скиллы, расширения, настройки.
 COPY config/ /opt/pi-config/
+ENV PI_SCENARIO_PYTHON=/opt/pi-scenarios/bin/python
+RUN python3 -m venv /opt/pi-scenarios \
+    && "$PI_SCENARIO_PYTHON" -m pip install --no-cache-dir \
+       -r /opt/pi-config/skills/dev-pipeline/scripts/scenario-requirements.txt
 
 # node_modules расширения указывает в пакеты самого pi; затем ставим npm-пакеты из settings.json.
 RUN ln -sfn "$(npm root -g)/@earendil-works/pi-coding-agent/node_modules" \

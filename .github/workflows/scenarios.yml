@@ -1,0 +1,55 @@
+name: Scenario Gate
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SCRIPTS: ${{ github.workspace }}/config/skills/dev-pipeline/scripts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python3 -m pip install -r "$SCRIPTS/scenario-requirements.txt"
+      - run: python3 -m pytest -q config/skills/dev-pipeline/tests
+      - run: node --experimental-strip-types --import ./config/extensions/dev-pipeline/pi-stub-hooks.mjs --test config/extensions/dev-pipeline/*.test.ts config/skills/dev-pipeline/tests/*.test.mjs
+      - name: pytest-bdd
+        working-directory: examples/python
+        run: |
+          export PI_SCENARIO_APPROVAL="$(cat ../approvals/python.sha256)"
+          python3 "$SCRIPTS/scenario.py" verify
+          python3 "$SCRIPTS/scenario.py" drift
+      - name: Cucumber Rust
+        working-directory: examples/rust
+        run: |
+          export PI_SCENARIO_APPROVAL="$(cat ../approvals/rust.sha256)"
+          python3 "$SCRIPTS/scenario.py" verify
+          python3 "$SCRIPTS/scenario.py" drift
+      - name: Check missing and duplicate Rust operations
+        env:
+          PI_TEST_RUST: "1"
+          CARGO_NET_OFFLINE: "true"
+        run: python3 -m pytest -q config/skills/dev-pipeline/tests/test_rust_scenarios.py
+      - name: Allure
+        if: always()
+        run: |
+          for project in examples/python examples/rust; do
+            if test -d "$project/reports/allure-results"; then
+              npx --yes allure@3.22.1 generate "$project/reports/allure-results" -o "$project/reports/allure"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenario-evidence
+          path: |
+            examples/*/verification/
+            examples/*/reports/
+          retention-days: 7

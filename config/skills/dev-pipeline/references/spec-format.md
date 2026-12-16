@@ -198,3 +198,7 @@ delta, intent, code and material risks, and checks that selected tests genuinely
 behavior.
 An unselected scenario is not a defect by itself. The lead merges only after user acceptance
 and all applicable non-coverage gates pass.
+
+## Executable profile
+
+When spec/scenarios.yaml is present, follow [scenario-contract.md](scenario-contract.md). A new executable UC replaces inline scenarios and Автотесты with one field `- **Gherkin**: SC-001, SC-002`. Keep the existing delta and base binding. Run the separate scenario validator before approval and the acceptance gate before merge. Legacy inline UCs may coexist in the same project.

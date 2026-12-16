@@ -87,3 +87,13 @@ Severity:
 
 Reviewers must identify a concrete location and causal impact. Do not invent findings that are
 unsupported by the diff or code.
+
+## Scenario review
+
+Review alternative paths and requirements before coding. Review QA assertions and frozen inputs independently of implementation. At acceptance compare the trace, drift report and affected contracts. Include reproducible findings in the existing findings array with an additional unique bug and regression object, for example
+
+```json
+{"bug":"BUG-012","issue":"Повтор платежа","regression":{"source":"SC-001","given":"платёж зачислен","when":"приходит дубликат","then":"баланс не меняется"}}
+```
+
+Preserve the other required finding fields. From a single matching report under .pi/reviews, use `regression SC-002 --bug BUG-012` with an unused ID to render a candidate. Check the inherited tags and expected result, link the approved example to its UC and follow ../workflows/regression-verification.md.
