@@ -2036,12 +2036,20 @@ test("Scenario QA before implementation, independent confirmation and lock repla
   h.setExec({code: 0, stdout: JSON.stringify({sha256}), stderr: ""});
   const confirm = h.ctx.ui.confirm;
   h.ctx.ui.confirm = async () => { writeFileSync(lock, "other"); return true; };
-  assert.ok((await h.run({action:"request_approval",kind:"scenarios"})).isError);
+  assert.ok((await h.run({ action: "request_approval", kind: "scenarios" })).isError);
   assert.equal(h.readState().scenarioApproval, undefined);
+  assert.match((await h.run({ action: "show" })).content[0].text, /scenarioApproval=null$/);
   h.ctx.ui.confirm = confirm;
   writeFileSync(lock, "candidate");
-  assert.ok(!(await h.run({action:"request_approval",kind:"scenarios"})).isError);
+  const approved = await h.run({ action: "request_approval", kind: "scenarios" });
+  assert.ok(!approved.isError);
   assert.equal(h.readState().scenarioApproval, sha256);
+  const shown = await h.run({ action: "show" });
+  assert.ok(!shown.isError);
+  for (const result of [approved, shown]) {
+    assert.match(result.content[0].text, /spec=null\)/);
+    assert.ok(result.content[0].text.endsWith(`scenarioApproval=${sha256}`));
+  }
   const edit = toolCall("edit", { path: "src/shipping.py" });
   assert.equal((await emitToolCall(edit, h.cwd))?.block, true);
   assert.ok(!(await h.run({action:"advance"})).isError);

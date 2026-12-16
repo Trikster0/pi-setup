@@ -166,7 +166,7 @@ interface ToolResult {
 
 function describe(state: State): string {
   const approvals = `plan=${state.approvals.plan ?? "null"}, spec=${state.approvals.spec ?? "null"}`;
-  return `задача ${state.task}: track=${state.track ?? "engineering"}, mode=${state.mode}, stage=${state.stage}, approvals(${approvals})`;
+  return `задача ${state.task}: track=${state.track ?? "engineering"}, mode=${state.mode}, stage=${state.stage}, approvals(${approvals}); scenarioApproval=${state.scenarioApproval ?? "null"}`;
 }
 
 function hasSpec(cwd: string, state: State): boolean {
@@ -257,7 +257,8 @@ export default function devPipelineController(pi: ExtensionAPI): void {
     description:
       "Состояние задачи dev-pipeline: track=exploration|engineering независимо от mode=quick|standard|full. " +
       "Действия: init, show, switch, request_approval (только через подтверждение пользователя), " +
-      "advance (один шаг; до правок кода перейди в implementation, в done — после проверок ledger и спецификации).",
+      "advance (один шаг; до правок кода перейди в implementation, в done — после проверок ledger и спецификации). " +
+      "scenarioApproval — сохранённый SHA одобрения сценариев, отдельно от approvals.spec.",
     parameters: StateParams,
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
