@@ -122,6 +122,24 @@ Python и Rust записывают OpenTelemetry spans. Проверка инв
 
 В `spec/scenarios.lock.json` сохранены результаты **до** исправления: `SC-102`, `SC-202` и `SC-204` падали на проверке результата. Исходники примеров уже исправлены. Для новой задачи в Pi исходный прогон и согласование проводят заново.
 
+### Атлас бизнес-логики в Scenario Explorer
+
+После проверки обоих примеров из корня pi-setup:
+
+```bash
+(
+  cd examples/inventory
+  export PI_SCENARIO_APPROVAL="$(cat ../approvals/inventory.sha256)"
+  python "$SCRIPTS/scenario.py" drift --atlas ../order-flow.yaml \
+    --atlas-project shipping=../shipping \
+    --atlas-source src/inventory.py --atlas-source ../shipping/src/shipping.py
+)
+```
+
+В `examples/inventory/reports/scenario-report.html` нажмите «Атлас бизнес-логики» или откройте `scenario-atlas.html` рядом с ним. Это одна автономная страница. Переключите заказ `#1042` на `#1043`: узлы не меняют места. Для `#1042` откройте «Повтор» → `REQ-202` → `SC-202` → «Проверка заявки» → `Stock.reserve`. Сравните с первым обращением к той же функции. У `#1043` повтора нет: при разборе этого узла инспектор отмечает «Вне маршрута».
+
+[Модель примера](examples/order-flow.yaml) задаёт вымышленные сущности и связи. Склад и доставка проверены по отдельности, не сквозным тестом. Без `--atlas-source` остаются только ссылки на место в коде, без его текста. [Как задать свою модель и какие данные попадут в отчёт](config/skills/dev-pipeline/references/scenario-contract.md#flow-atlas).
+
 ### Подключение проекта
 
 1. Используйте Python 3.11+ с зависимостями из `scenario-requirements.txt`. Для Python добавьте в это окружение зависимости приложения. После обычной установки pi путь к скриптам находится в `$PI_CODING_AGENT_DIR/skills/dev-pipeline/scripts` (обычно `~/.pi/agent/skills/dev-pipeline/scripts`). Запустите Pi с `PI_SCENARIO_PYTHON`, указывающим на Python окружения. Docker содержит окружение для Python. Для Rust в контейнере понадобится также собственный Rust toolchain.

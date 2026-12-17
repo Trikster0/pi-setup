@@ -150,7 +150,7 @@ def sequence(spans):
     return "\n".join(rows) + "\n"
 
 
-def publish(cases, version, files, locked, full=False):
+def publish(cases, version, files, locked, full=False, atlas=None):
     entries = {}
     edges, incomplete, symbols = graph(files)
     paths = {}
@@ -255,6 +255,14 @@ def publish(cases, version, files, locked, full=False):
     )
     html = (SCRIPTS / "scenario.html").read_text(encoding="utf-8")
 
+    if atlas:
+        from scenario_atlas import export
+
+        export(data, files, **atlas)
+        html = html.replace(
+            "<!--ATLAS-->",
+            '<a href="scenario-atlas.html" style="color:white">Атлас бизнес-логики →</a>',
+        )
     (REPORT / "scenario-report.html").write_text(
         html.replace(
             "/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", r"\u003c")

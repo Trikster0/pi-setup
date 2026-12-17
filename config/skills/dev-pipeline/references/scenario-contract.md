@@ -27,3 +27,16 @@ INV-001:
 ```
 
 Include only relevant checks. Order compares the first occurrence of each event. A transition requires a single span with both state attributes. Review alternative outcomes, contradictory rules, omitted requirements and observable assertions independently.
+
+## Flow Atlas
+
+Pass `--atlas MODEL.yaml` to `scenario.py verify`, `run SC-n`, `drift` or `serve`. The usual Scenario Explorer links to the standalone `reports/scenario-atlas.html`. This is an optional view, not an approval or a gate. Keep the visual model outside the verified project (or account for it in the snapshot). Rebuild after input changes; the HTML is a snapshot, not a live feed.
+
+See [order-flow.yaml](../../../../examples/order-flow.yaml) for a working model:
+
+* `nodes` use `actor`, `state`, `decision` or `action`. Define the same directed edges in `positions.wide` and `positions.small`; each edge is `[from, to, SVG path]` with optional label, x, y. Coordinates, stages and edges are authored, not inferred from calls.
+* `entities.*.path` lists visits in order. A bare node uses its optional `link`; `node:link` overrides that visit only. Repeated visits can point to different steps. Selecting a node outside this path does not change the path or claim the entity took that branch.
+* A link names a `case`, its `rule`, a one-based `step` counting from Given, and the exact action text in `when`. The default project is the current one. For another verified project pass `--atlas-project NAME=DIR` and use `project: NAME` in its links. The existing manifest must match that project's current snapshot. Separate projects do not establish a shared execution trace.
+* Only a passed current run can expose operations. The ordered step spans must match the spec, and each operation must be a direct child of the selected step in the same trace. No inferred mapping from names, state transitions or timing. Traces without step parents stop at the scenario. An operation needs a function attribute and one matching observed call location to reach code. Reuse across scenarios is scenario-level evidence, not line coverage.
+
+The export includes the visual model, selected requirements, action text, operation labels and state values, trace identifiers, function locations and related scenario IDs. Use anonymized examples and review the file before sharing. Source text is **off by default**. Repeat `--atlas-source FILE` only for individual Python files safe to export. The report can include up to 40 lines of each matched function from those files; a previous exported file is not erased by running without `--atlas`.

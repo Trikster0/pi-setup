@@ -1,0 +1,97 @@
+# Design model only. These order IDs do not occur in the separate test runs.
+title: Атлас заказа
+stages: [ОФОРМЛЕНИЕ, СКЛАД, ДОСТАВКА]
+entities:
+  o1042:
+    label: 'Заказ #1042'
+    badge: R-1042
+    facts: {Позиция: 'K-01 × 3', Резерв: R-1042, Сумма: '3000 ₽', Тариф: '0 ₽'}
+    memo: Первая заявка и повтор без второго списания.
+    path: [received, accepted, stock:first, held:first, retry, handoff, rate:free, free]
+  o1043:
+    label: 'Заказ #1043'
+    badge: R-1043
+    facts: {Позиция: 'K-02 × 3', Резерв: R-1043, Сумма: '2999 ₽', Тариф: '250 ₽'}
+    memo: Один резерв, без повторного запроса.
+    path: [received, accepted, stock, held, handoff, rate:paid, paid]
+  r1042:
+    label: Резерв R-1042
+    badge: R-1042
+    facts: {Позиция: 'K-01 × 3', Заказ: '#1042'}
+    memo: Отслеживаем только жизнь резерва. Заказ и доставка остаются на карте.
+    path: [stock:first, held:first, retry, handoff]
+nodes:
+  received: {form: actor, label: [Запрос], title: Поступил запрос}
+  accepted: {form: state, label: [Оформлен, заказ], title: Заказ оформлен}
+  stock: {form: decision, label: [Есть, 'остаток?'], title: Проверка остатка, link: reserve}
+  held: {form: state, label: [Резерв, создан], title: Резерв создан, link: reserve, badge: true}
+  retry: {form: action, label: [Повтор], title: Повтор той же заявки, link: retry}
+  noStock: {form: state, label: [Ожидает, остаток], title: Ожидает остаток, link: shortage,
+            note: Сценарий проверяет отказ при нехватке. Ожидание товара относится только к модели.}
+  handoff: {form: action, label: [Передача], title: Передача в доставку}
+  rate: {form: decision, label: [Сумма, '≥ 3000 ₽?'], title: Правило тарифа}
+  free: {form: state, label: ['0 ₽', Бесплатно], title: Бесплатная доставка, link: free}
+  paid: {form: state, label: ['250 ₽', Платно], title: Платная доставка, link: paid}
+# step is the one-based Gherkin position, including Given, not the action ordinal.
+links:
+  reserve: {case: SC-201, rule: REQ-201, step: 2, when: 'заказ A запрашивает 3 шт.'}
+  first: {case: SC-202, rule: REQ-202, step: 2, when: 'заказ A запрашивает 3 шт.'}
+  retry: {case: SC-202, rule: REQ-202, step: 3, when: 'заказ A запрашивает 3 шт.'}
+  shortage: {case: SC-203, rule: REQ-204, step: 2, when: 'заказ A запрашивает 3 шт.'}
+  free: {project: shipping, case: SC-102, rule: REQ-102, step: 2, when: покупатель запрашивает стоимость доставки}
+  paid: {project: shipping, case: SC-101, rule: REQ-101, step: 2, when: покупатель запрашивает стоимость доставки}
+# Coordinates and explicit elbows stay fixed when the selected entity changes.
+positions:
+  wide:
+    size: [1000, 411]
+    stages: [[23, 22], [254, 22], [689, 22]]
+    dividers: ['M235 59V387', 'M671 59V387']
+    note: [26, 274]
+    p:
+      received: [69, 149]
+      accepted: [172, 149]
+      stock: [306, 149]
+      held: [458, 149]
+      retry: [585, 256]
+      noStock: [306, 327]
+      handoff: [604, 149]
+      rate: [739, 149]
+      free: [911, 149]
+      paid: [911, 327]
+    edges:
+      - [received, accepted, M93 149H115]
+      - [accepted, stock, M225 149H249]
+      - [stock, held, M358 149H401, да, 372, 137]
+      - [stock, noStock, M306 190V293, нет, 317, 233]
+      - [held, handoff, M511 149H545]
+      - [held, retry, M458 205V246Q458 256 468 256H526, та же заявка, 468, 237]
+      - [retry, handoff, M585 235V214Q585 205 594 205H595Q604 205 604 196V174]
+      - [handoff, rate, M659 149H682]
+      - [rate, free, M791 149H854, да, 815, 137]
+      - [rate, paid, M739 190V317Q739 327 749 327H854, нет, 750, 233]
+  small:
+    size: [354, 710]
+    stages: [[16, 18], [16, 149], [16, 465]]
+    dividers: ['M14 139H340', 'M14 455H340']
+    p:
+      received: [57, 91]
+      accepted: [226, 91]
+      stock: [111, 251]
+      held: [259, 251]
+      retry: [248, 356]
+      noStock: [111, 367]
+      handoff: [248, 429]
+      rate: [174, 548]
+      free: [86, 658]
+      paid: [267, 658]
+    edges:
+      - [received, accepted, M81 91H169]
+      - [accepted, stock, M226 121V175Q226 185 216 185H121Q111 185 111 195V207]
+      - [stock, held, M163 251H202, да, 174, 240]
+      - [stock, noStock, M111 292V333, нет, 120, 312]
+      - [held, handoff, M312 251H321Q332 251 332 262V418Q332 429 321 429H307]
+      - [held, retry, M259 308V331]
+      - [retry, handoff, M248 377V404]
+      - [handoff, rate, M248 451V477Q248 487 238 487H184Q174 487 174 497V503]
+      - [rate, free, M122 548H96Q86 548 86 558V624, да, 62, 582]
+      - [rate, paid, M226 548H257Q267 548 267 558V624, нет, 276, 582]

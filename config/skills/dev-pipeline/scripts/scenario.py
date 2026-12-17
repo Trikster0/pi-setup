@@ -87,7 +87,7 @@ def draft_regression(cases, sid, bug):
         print(label, value)
 
 
-def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
+def execute(action, sid=None, change=None, bug=None, existing=(), pi=False, atlas=None):
     config, cases = compile_spec(change)
     if action == "regression" and sid not in cases:
         draft_regression(cases, sid, bug)
@@ -159,7 +159,7 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
                 "Одобрение изменилось при выполнении",
             )
             archive_retired(cases)
-    data = publish(cases, version, files, locked, full=action == "verify")
+    data = publish(cases, version, files, locked, full=action == "verify", atlas=atlas)
     if action in ("trace", "code"):
         entry = data["scenarios"][sid]
         emit(
@@ -172,18 +172,26 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
     if action == "run":
         return int(data["scenarios"][sid]["status"] != "passed")
     if action == "serve":
-        serve(change)
+        serve(change, atlas, pi)
         return 0
     emit(dict(metrics=data["metrics"], errors=data["errors"]))
     return int(bool(data["errors"]))
 
 
-def serve(change):
+def serve(change, atlas=None, pi=False):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/":
+            if self.path == "/":
+                filename = "scenario-report.html"
+            elif (
+                atlas
+                and self.path == "/scenario-atlas.html"
+                and self.headers.get("Host") == address
+            ):
+                filename = "scenario-atlas.html"
+            else:
                 return self.send_error(404)
-            body = (REPORT / "scenario-report.html").read_bytes()
+            body = (REPORT / filename).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
@@ -202,7 +210,7 @@ def serve(change):
             if not match:
                 return self.send_error(404)
             try:
-                execute("run", match[1], change)
+                execute("run", match[1], change, pi=pi, atlas=atlas)
             except Exception as exc:
                 print(exc, file=sys.stderr)
                 return self.send_error(500)
@@ -228,10 +236,40 @@ def main():
         "--existing", action="append", default=[], metavar="SC-n=REASON"
     )
     parser.add_argument("--pi", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--atlas",
+        type=Path,
+        metavar="MODEL",
+        help="Export the business map with verify, drift, run or serve",
+    )
+    parser.add_argument(
+        "--atlas-project",
+        action="append",
+        default=[],
+        metavar="NAME=DIR",
+        help="Additional project with an existing scenario manifest",
+    )
+    parser.add_argument(
+        "--atlas-source",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="Opt in to Python excerpts from this file",
+    )
     args = parser.parse_args()
     try:
+        atlas = None
+        if args.atlas or args.atlas_project or args.atlas_source:
+            require(
+                args.atlas and args.action in ("verify", "drift", "run", "serve"),
+                "Укажите --atlas MODEL с verify, drift, run или serve",
+            )
+            atlas = dict(
+                model=args.atlas, projects=args.atlas_project, sources=args.atlas_source
+            )
         return execute(
-            args.action, args.id, args.change, args.bug, args.existing, args.pi
+            args.action, args.id, args.change, args.bug, args.existing, args.pi, atlas
         )
     except Exception as exc:
         print(f"Scenario Gate: {exc}", file=sys.stderr)

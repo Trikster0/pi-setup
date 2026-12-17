@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Scenario Explorer · Атлас</title>
+<style>
+  :root{color-scheme:light;--surface:#fff;--paper:#f4f3f6;--ink:#221e2c;--muted:#595366;--border:#dcd8e4;--accent:#5834cc;--pale:#eee8ff;--focus:#024cc0;--yellow:#fff2a1;--pink:#ffdeee}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.48 system-ui,-apple-system,Segoe UI,sans-serif}
+  button{font:inherit;color:inherit;cursor:pointer}
+  button:focus-visible,summary:focus-visible,[tabindex="-1"]:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+  .wrap{max-width:1536px;margin:auto;padding-inline:30px}
+  .masthead{background:#fff;border-bottom:1px solid var(--border)}
+  .masthead .wrap{padding-block:14px 18px}
+  .mast-top,.app-title,.chips,.crumbs,.map-cap,.map-legend,.toolbar,.panel-head,.panel-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .mast-top,.toolbar,.map-cap,.panel-head{justify-content:space-between}
+  .eyebrow{letter-spacing:.105em;text-transform:uppercase;font-size:10px;font-weight:780;color:#5a487e}
+  .brand::before{display:inline-block;width:10px;height:10px;margin-right:8px;content:"";transform:rotate(45deg);background:var(--accent)}
+  .system{border:1px solid #d793bd;background:var(--pink);border-radius:24px;padding:3px 9px;color:#75234c;font-size:11px;font-weight:720}
+  .system::before,.chip::before{display:inline-block;width:7px;height:7px;margin-right:5px;border-radius:50%;background:#c72775;content:""}
+  h1{margin:0 6px 0 0;font:790 clamp(31px,4vw,47px)/1.07 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:-.043em}
+  .app-title{align-items:baseline;margin:8px 0 4px}
+  .app-title span{color:#5d438e;font-size:13px;font-weight:680}
+  .helper{margin:0;color:var(--muted);max-width:740px;font-size:14px}
+  .workspace{padding-top:13px;padding-bottom:16px}
+  .toolbar{padding-bottom:8px;align-items:flex-start}
+  .chips{gap:5px}
+  .chip,.tool,.crumb,.step{border:1px solid #c9c4d2;border-radius:7px;background:#fff;min-height:35px;padding:4px 9px;font-size:12px;font-weight:670}
+  .chip{display:inline-flex;align-items:center;gap:4px;border-radius:26px;padding:4px 10px}
+  .chip::before{margin-right:1px;background:#a49baa}
+  .chip span{color:#60576c;font-weight:560}
+  .chip:hover,.tool:hover,.crumb:hover,.step:hover{background:#eee9f8}
+  .chip[aria-pressed=true]{background:var(--pink);border-color:#be4d86;color:#6b2250}
+  .chip[aria-pressed=true]::before{background:#c72775}
+  .tool:disabled,.step:disabled{opacity:.5;cursor:default}
+  .toolbar .label{margin-right:4px;color:#53485f;font-size:12px;font-weight:650}
+  .crumb-region{border-top:1px solid var(--border);border-bottom:1px solid var(--border);margin-bottom:10px;padding-block:6px}
+  .crumbs{font-size:11px;gap:4px}
+  .crumb{min-height:25px;padding:1px 5px}
+  .crumb[aria-current=location]{background:var(--pale);color:#4b288f;border-color:#ab96da}
+  .crumb-gap,.rail-sep{color:#706680;font-weight:680}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,24vw,324px);gap:13px;align-items:start}
+  .map{min-width:0;background:#f8f7f9;border:1px solid #d6d2de;border-radius:10px;overflow:hidden;box-shadow:0 3px 12px #2920380f}
+  .map-cap{padding:10px 13px;border-bottom:1px solid var(--border);background:#fff}
+  .map-cap strong{font-size:14px;letter-spacing:-.015em}
+  .map-cap strong small{color:#694bb6;font:700 11px/1 ui-monospace,monospace;margin-right:6px}
+  #route-label.outside{color:#822f08;background:#fff0df}
+  #route-label{font-size:11px;color:#5e3871;background:#fae8f4;border-radius:18px;padding:3px 9px;font-weight:670}
+  .map svg{width:100%;height:auto;display:block}
+  #map-bg{fill:#f6f5f8}
+  .zone-rule{fill:none;stroke:#d9d4e4;stroke-dasharray:3 5}
+  .ribbon{fill:#7650d7}
+  .zone-title,.zone-index{fill:#fff;font-size:10.5px;font-weight:750;letter-spacing:.065em}
+  .zone-index{font-family:ui-monospace,monospace;letter-spacing:0}
+  .edge{stroke:#767282;stroke-width:1.55;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .edge.lit{stroke:var(--accent);stroke-width:2.6}
+  .wire-label{fill:#524b61;paint-order:stroke;stroke:#f6f5f8;stroke-width:6;stroke-linejoin:round;font-size:10.5px;font-weight:720}
+  .wire-label.lit{fill:#502cbe}
+  .node{cursor:pointer;outline:none}
+  .shape{stroke:#81778e;stroke-width:1.35;fill:#fff}
+  .node.lit .shape{stroke:var(--accent);stroke-width:2}
+  .node.selected .shape{stroke:#4a20c2;stroke-width:3}
+  .node .focus-ring{fill:none;stroke:var(--focus);stroke-width:2;stroke-dasharray:3 3;visibility:hidden;pointer-events:none}
+  .node:focus-visible .focus-ring{visibility:visible}
+  .node text{pointer-events:none;fill:#30223e;font-size:12.5px;text-anchor:middle;font-weight:690}
+  .node text.meta{fill:#5e5072;font-size:10px;font-weight:610}
+  .node.actor .shape{fill:#167de5;stroke:#0e59ad}
+  .actor-icon{fill:#fff}
+  .node.action .shape{fill:#393441;stroke:#393441}
+  .node.action.lit .shape{fill:#20192c;stroke:var(--accent)}
+  .node.action.selected .shape{stroke:#6f4cdc}
+  .node.selected:not(.lit) .shape{stroke:#b94a19;stroke-width:2.5;stroke-dasharray:6 3}
+  .node.action text{fill:#fff}
+  .frame-head{fill:#c3b4e8}
+  .node.lit .frame-head{fill:#7b54dc}
+  .frame-dot{fill:#fff}
+  .frame-rule{fill:#d7c8f2}
+  .node .badge{fill:#ffdeee;stroke:#c75d99}
+  .node text.badge-label{fill:#6b2450;font-size:9.5px;font-weight:760}
+  .map-note{fill:#ffe85c}
+  .note-fold{fill:#ecd148}
+  .note-text{fill:#403300;font-size:10.5px}
+  .note-kicker{font-weight:770;font-size:11px}
+  .map-legend{justify-content:space-between;gap:6px 14px;padding:9px 13px;color:#595166;font-size:11px;border-top:1px solid var(--border);background:#fff}
+  .key{display:inline-flex;gap:6px;align-items:center}
+  .key::before{content:"";width:15px;border-top:2px solid var(--accent)}
+  .key.other::before{border-top:1px solid #767282}
+  #rail{background:#f9f7fe;border-top:1px solid var(--border);padding:8px 13px 10px}
+  #rail h2{margin:0 0 6px;color:#5a4383;font-size:10px;letter-spacing:.10em;text-transform:uppercase}
+  .path-row{display:flex;gap:5px;flex-wrap:wrap}
+  .step{color:#453655;min-height:30px;padding:3px 7px}
+  .step[aria-current=step]{background:var(--pale);color:#4928a5;border-color:#9673da}
+  .pane{min-width:0}
+  .inspector{border:1px solid var(--border);border-radius:10px;box-shadow:0 3px 12px #2920380c;background:#fff;padding:14px}
+  .panel-head{align-items:flex-start}
+  #inspector-title{font:780 24px/1.15 system-ui,-apple-system,Segoe UI,sans-serif;margin:5px 0 9px;overflow-wrap:anywhere;letter-spacing:-.025em}
+  #dismiss{display:none}
+  .tag{display:inline-flex;border:1px solid #ce8ab3;background:var(--pink);color:#6b2450;padding:2px 6px;border-radius:16px;font:700 11px/1.4 system-ui}
+  .tag::before{display:inline-block;content:"";height:6px;width:6px;margin:5px 5px 0 0;border-radius:50%;background:currentColor;flex:none}
+  .tag.trace{background:#e8f4ed;border-color:#9fc4ac;color:#24593b}
+  .tag.spec,.tag.code{background:#eee7fb;border-color:#c3b0eb;color:#472883}
+  #panel-body p{margin:8px 0;color:#494053;font-size:13px}
+  .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:9px 0}
+  .fact{border:1px solid var(--border);border-radius:6px;padding:6px;background:#f8f7fb;min-width:0}
+  .fact b,.fact small{display:block;overflow-wrap:anywhere}
+  .fact small{color:#635771;font-size:11px}
+  .panel-actions{margin-top:10px}
+  .primary{background:#272033;border-color:#272033;color:#fff;border-radius:24px;padding-inline:12px}
+  .primary:hover{background:#423259}
+  #panel-body .notice{color:#42350e;background:#fff4ab;border:1px solid #ded180;border-radius:3px;padding:7px 8px;font-size:12px}
+  .mono{font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:#50368a;overflow-wrap:anywhere}
+  .source{background:#241c31;color:#f5eefc;border-radius:6px;margin:7px 0;padding:5px 0;max-height:300px;overflow:auto}
+  .line{display:grid;grid-template-columns:30px minmax(0,1fr);gap:5px;padding:1px 5px;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}
+  .line span{color:#d2bee9;text-align:right;user-select:none}
+  .line code{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+  #panel-body{overflow-wrap:anywhere}
+  .map{position:sticky;top:8px}
+  @media(max-width:820px){.map{position:static}.panel-head{position:sticky;top:0;background:#fff;padding-bottom:4px}}
+  #panel-body .outside{color:#822f08;background:#fff0df;border:1px solid #e6ad82;border-radius:4px;padding:7px 8px;font-size:12px;font-weight:690}
+  #warnings{font-size:12px;color:#8e3017}
+  #panel-body .mono{margin:8px 0}
+  .choices{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
+  .choices button[aria-pressed=true]{color:#452299;background:#eee7fb;border-color:#9673da}
+  .tool,.step,.crumb{overflow-wrap:anywhere;max-width:100%}
+  footer{color:#595166;font-size:11px;margin:10px 0 0;display:grid;gap:3px}
+  footer .credit{color:#493478;font-weight:675}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  dialog{border:0}
+  [hidden]{display:none!important}
+  @media(max-width:950px){.wrap{padding-inline:16px}.layout{grid-template-columns:minmax(0,1fr) 260px}.inspector{padding:11px}}
+  @media(max-width:820px){
+    .wrap{padding-inline:11px}.masthead .wrap{padding-block:11px}
+    .app-title{margin:5px 0;gap:5px}.app-title span{font-size:12px}.helper{font-size:13px}.workspace{padding-top:8px}
+    .layout{grid-template-columns:minmax(0,1fr)}.pane{display:none}
+    .map-cap{padding:7px 9px}.map-legend{padding-inline:9px}
+    .toolbar,.chips{gap:4px}.toolbar .label{display:none}.tool,.chip{min-height:35px;padding-inline:7px}
+    dialog{margin:0;max-width:none;width:100%;max-height:62dvh;inset:auto 0 0;padding:0;background:#fff;color:inherit;border-radius:14px 14px 0 0;overflow:auto;box-shadow:0 -8px 25px #25143844}
+    dialog::backdrop{background:#2420364d}
+    dialog .inspector{border:0;box-shadow:none;padding:12px}
+    #dismiss{display:block}
+  }
+</style>
+</head>
+<body>
+<header class="masthead"><div class="wrap">
+  <div class="mast-top"><span class="eyebrow brand">PI-SETUP <span aria-hidden="true">/</span> FLOW ATLAS</span><span class="system">Модель · офлайн</span></div>
+  <div class="app-title"><h1 id="page-title"></h1><span>Граф бизнес-логики</span></div>
+  <p class="helper">Выберите сущность и узел на карте, чтобы перейти от правила к сценарию, операции и коду.</p>
+</div></header>
+<main class="wrap workspace">
+  <div class="toolbar">
+    <div class="chips" id="entities" role="group" aria-label="Отслеживаемая сущность">
+      <span class="label">Следить за</span>
+    </div>
+    <div class="chips" role="group" aria-label="Управление картой">
+      <button type="button" class="tool" id="back">← Назад</button>
+      <button type="button" class="tool" id="inspect">Детали</button>
+      <button type="button" class="tool" id="reset">Обзор</button>
+    </div>
+  </div>
+  <div id="warnings" role="status"></div>
+  <nav class="crumb-region" aria-label="Глубина разбора"><div class="crumbs" id="crumbs"></div></nav>
+  <div class="layout">
+    <section class="map" aria-label="Единая карта процессов">
+      <div class="map-cap"><strong><small>01</small> Сквозной граф</strong><span id="route-label"></span></div>
+      <svg id="map" xmlns="http://www.w3.org/2000/svg" aria-label="Карта состояний и действий">
+        <defs>
+          <marker id="arrow" viewBox="0 0 9 10" refX="7" refY="5" markerWidth="9" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1L7 5L1 9" fill="none" stroke="#767282" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+          <marker id="arrow-lit" viewBox="0 0 9 10" refX="7" refY="5" markerWidth="9" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1L7 5L1 9" fill="none" stroke="#5834cc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+        </defs>
+        <rect id="map-bg" width="100%" height="100%"/>
+        <g id="zones" aria-hidden="true"></g>
+        <g id="edges" aria-hidden="true"></g>
+        <g id="nodes"></g>
+      </svg>
+      <div class="map-legend"><span class="key">Маршрут выбранной сущности</span><span class="key other">Другие связи</span><span>Связи на карте заданы в модели, это не трасса</span></div>
+      <div id="rail" hidden><h2>Путь в глубину · разбор узла</h2><div class="path-row" id="depth-path"></div></div>
+    </section>
+    <aside class="pane" id="dock" aria-label="Инспектор выбранной сущности">
+      <section class="inspector" id="inspector">
+        <div class="panel-head"><span class="eyebrow" id="panel-index"></span><button type="button" class="tool" id="dismiss" aria-label="Закрыть инспектор">✕</button></div>
+        <h2 tabindex="-1" id="inspector-title"></h2>
+        <div id="panel-body"></div>
+      </section>
+    </aside>
+  </div>
+  <dialog id="drawer" aria-labelledby="inspector-title"></dialog>
+  <div class="sr" id="announcement" role="status"></div>
+  <footer><span>Маршруты заданы автором модели. В инспекторе показаны отдельные прогоны Scenario Explorer, а не исполнение выбранной сущности.</span><span class="credit">Визуальный референс: User Flow Kit, Jordi Plaza · самостоятельная SVG/CSS-адаптация.</span></footer>
+</main>
+<script>
+"use strict";
+const {title,entities,nodes:meta,links,stages,positions,warnings}=/*DATA*/;
+const compact=matchMedia("(max-width: 820px)");
+const svgNS="http://www.w3.org/2000/svg";
+const $=id=>document.getElementById(id);
+const isOwn=(o,k)=>Object.hasOwn(o,k);
+function elem(parent,name,text="",style=""){const el=document.createElement(name);el.className=style;el.textContent=text;parent.append(el);return el;}
+function act(parent,text,cb,style="tool"){const b=elem(parent,"button",text,style);b.type="button";b.onclick=cb;return b;}
+function graphic(parent,name,attrs={},text){
+  const n=document.createElementNS(svgNS,name);
+  for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
+  if(text!==undefined)n.textContent=text;
+  parent.append(n);return n;
+}
+
+const firstEntity=Object.keys(entities)[0];
+const statuses={passed:"Пройден",failed:"Нарушение",missing:"Нет прогона",stale:"Устарел",error:"Ошибка"};
+function route(s){
+  return entities[s.entity].path.map((visit,i)=>{
+    const [node,key]=visit.split(":");
+    return {node,key:key||meta[node].link,position:i+1};
+  });
+}
+function visits(s){return route(s).filter(v=>v.node===s.node);}
+function lens(s){
+  const key=visits(s)[s.visit]?.key||meta[s.node]?.link;
+  return key&&links[key];
+}
+function maxDepth(s){
+  const data=lens(s);
+  if(!data)return 0;
+  if(!data.operations.length)return 2;
+  return data.operations[s.op]?.code?4:3;
+}
+function normalize(s){
+  if(!isOwn(entities,s.entity))s.entity=firstEntity;
+  if(!isOwn(meta,s.node))s.node="";
+  if(!visits(s)[s.visit])s.visit=0;
+  if(!lens(s)?.operations[s.op])s.op=0;
+  s.depth=Math.max(0,Math.min(maxDepth(s),s.depth|0));
+  return s;
+}
+function readHash(){
+  const p=new URLSearchParams(location.hash.slice(1));
+  return normalize({entity:p.get("entity")||firstEntity,node:p.get("node")||"",
+    depth:+p.get("level"),visit:+p.get("visit")|0,op:+p.get("op")|0});
+}
+function href(s){
+  const qs=new URLSearchParams({entity:s.entity});
+  if(s.node){
+    qs.set("node",s.node);qs.set("level",s.depth);
+    if(s.visit)qs.set("visit",s.visit);
+    if(s.op)qs.set("op",s.op);
+  }
+  return "#"+qs;
+}
+let state=readHash(),returnTo="";
+history.replaceState({idx:0},"",href(state));
+const drawer=$("drawer"),inspector=$("inspector");
+function moveInspector(){
+  if(!compact.matches&&drawer.open)drawer.close();
+  (compact.matches?drawer:$("dock")).append(inspector);
+  draw();
+}
+function showInspector(origin){
+  if(compact.matches){
+    if(!drawer.open){returnTo=origin||"inspect";drawer.showModal();}
+    drawer.scrollTop=0;
+    $("inspector-title").focus({preventScroll:true});
+  }else if(origin==="inspect"||origin?.startsWith("node-"))$("inspector-title").focus();
+}
+function commit(next,{reset=false,inspect=false,origin="",focusPanel=false}={}){
+  next=normalize(next);
+  const hash=href(next);
+  if(reset)history.replaceState({idx:0},"",hash);
+  else if(hash!==location.hash)history.pushState({idx:(history.state?.idx||0)+1},"",hash);
+  state=next;render();
+  if(inspect)showInspector(origin);
+  else if(focusPanel&&drawer.open)showInspector();
+  else if(focusPanel&&!compact.matches)$("inspector-title").focus();
+}
+
+function openNode(node,origin){commit({entity:state.entity,node,depth:0},{inspect:true,origin});}
+function goDepth(depth){commit({...state,depth},{focusPanel:true});}
+function trail(){
+  const m=meta[state.node],d=lens(state),op=d?.operations[state.op];
+  if(!m)return [];
+  const suffix=visits(state).length>1?" · визит "+(state.visit+1):"";
+  const names=[m.title+suffix];
+  if(d)names.push(d.rule,d.case,op?.name||"Операция",op?.code?.symbol||"Код");
+  return names.slice(0,maxDepth(state)+1);
+}
+function navigation(){
+  const crumbs=$("crumbs"),rail=$("depth-path"),names=trail();
+  crumbs.replaceChildren();rail.replaceChildren();$("rail").hidden=names.length<2;
+  const overview=()=>commit({entity:state.entity,node:"",depth:0});
+  act(crumbs,"Карта",overview,"crumb");
+  elem(crumbs,"span","›","crumb-gap").setAttribute("aria-hidden","true");
+  act(crumbs,entities[state.entity].label,overview,"crumb");
+  names.forEach((name,i)=>{
+    if(i<=state.depth){
+      elem(crumbs,"span","›","crumb-gap").setAttribute("aria-hidden","true");
+      const button=act(crumbs,name,()=>goDepth(i),"crumb");
+      if(i===state.depth)button.setAttribute("aria-current","location");
+    }
+    if(i)elem(rail,"span","→","rail-sep").setAttribute("aria-hidden","true");
+    const button=act(rail,name,()=>goDepth(i),"step");
+    button.disabled=i>state.depth+1;button.id="rail-"+i;
+    if(i===state.depth)button.setAttribute("aria-current","step");
+  });
+}
+function draw(){
+  const f=compact.matches?positions.small:positions.wide;
+  const [ww,hh]=f.size;
+  $("map").setAttribute("viewBox","0 0 "+ww+" "+hh);
+  const zones=$("zones"),edges=$("edges"),nodes=$("nodes"),E=entities[state.entity];
+  const path=route(state).map(v=>v.node);
+  zones.replaceChildren();edges.replaceChildren();nodes.replaceChildren();
+  for(const d of f.dividers)graphic(zones,"path",{class:"zone-rule",d});
+  for(const [i,[x,y]] of f.stages.entries()){
+    const stage=graphic(zones,"g",{transform:"translate("+x+" "+y+")"});
+    graphic(stage,"path",{class:"ribbon",d:"M0 0H142L156 13L142 26H0L11 13Z"});
+    graphic(stage,"text",{class:"zone-index",x:19,y:17},String(i+1).padStart(2,"0"));
+    graphic(stage,"text",{class:"zone-title",x:41,y:17},stages[i]);
+  }
+  if(f.note){
+    const note=graphic(zones,"g",{transform:"translate("+f.note.join(" ")+")"});
+    graphic(note,"path",{class:"map-note",d:"M0 0H172V55L157 70H0Z"});
+    graphic(note,"path",{class:"note-fold",d:"M157 70V55H172Z"});
+    graphic(note,"text",{class:"note-text note-kicker",x:10,y:17},"Как читать граф");
+    graphic(note,"text",{class:"note-text",x:10,y:35},"Фиолетовый — путь сущности.");
+    graphic(note,"text",{class:"note-text",x:10,y:50},"Выберите узел для разбора.");
+  }
+  for(const [a,b,d,label,lx,ly] of f.edges){
+    const on=path.some((id,i)=>id===a&&path[i+1]===b);
+    graphic(edges,"path",{class:"edge"+(on?" lit":""),d,"marker-end":"url(#"+(on?"arrow-lit":"arrow")+")","data-edge":a+"-"+b});
+    if(label)graphic(edges,"text",{class:"wire-label"+(on?" lit":""),x:lx,y:ly},label);
+  }
+  const rect=(g,style,x,y,width,height,rx)=>graphic(g,"rect",{class:style,x,y,width,height,rx});
+  for(const [id,n] of Object.entries(meta)){
+    const [x,y]=f.p[id],matched=path.includes(id);
+    const flags="node "+n.form+(matched?" lit":"")+(state.node===id?" selected":"");
+    const g=graphic(nodes,"g",{id:"node-"+id,class:flags,transform:"translate("+x+" "+y+")",tabindex:0,role:"button", "aria-label":n.title+(matched?" · на маршруте":" · вне маршрута"),"aria-pressed":String(state.node===id)});
+    if(n.form==="decision"){
+      graphic(g,"path",{class:"focus-ring",d:"M-60 0L0 -47L60 0L0 47Z"});
+      graphic(g,"path",{class:"shape",d:"M-52 0L0 -39L52 0L0 39Z"});
+      n.label.forEach((s,i)=>graphic(g,"text",{y:-3+i*15},s));
+    }else if(n.form==="actor"){
+      graphic(g,"circle",{class:"focus-ring",r:27});
+      graphic(g,"circle",{class:"shape",r:22});
+      graphic(g,"circle",{class:"actor-icon",cy:-6,r:5});
+      graphic(g,"path",{class:"actor-icon",d:"M-11 12C-10 -1 10 -1 11 12Z"});
+      graphic(g,"text",{y:40},n.label[0]);
+    }else if(n.form==="action"){
+      rect(g,"focus-ring",-60,-26,120,52,26);
+      rect(g,"shape",-54,-20,108,40,20);
+      graphic(g,"text",{y:4},n.label[0]);
+    }else{
+      rect(g,"focus-ring",-59,-36,118,71,7);
+      rect(g,"shape",-52,-29,104,57,4);
+      graphic(g,"path",{class:"frame-head",d:"M-48 -28H48Q51 -28 51 -25V-18H-51V-25Q-51 -28 -48 -28Z"});
+      for(const cx of [-45,-39,-33])graphic(g,"circle",{class:"frame-dot",cx,cy:-23,r:1.5});
+      n.label.forEach((s,i)=>graphic(g,"text",{class:i?"meta":"",y:-1+i*14},s));
+      rect(g,"frame-rule",-18,19,36,2,1);
+      if(n.badge&&matched&&E.badge){
+        rect(g,"badge",-38,34,76,17,8);
+        graphic(g,"circle",{cx:-28,cy:42.5,r:2.6,fill:"#be3276"});
+        graphic(g,"text",{class:"badge-label",x:3,y:46},E.badge);
+      }
+    }
+    g.onclick=()=>openNode(id,g.id);
+    g.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openNode(id,g.id);}};
+  }
+}
+
+function choices(body,labels,field){
+  if(labels.length<2)return;
+  const bar=elem(body,"div","","choices");
+  labels.forEach((label,i)=>{
+    const next={...state,[field]:i};
+    if(field==="visit")next.op=0;
+    const b=act(bar,label,()=>commit(next,{focusPanel:true}));
+    b.setAttribute("aria-pressed",String(i===state[field]));
+  });
+}
+function codePanel(body,op){
+  const code=op.code;
+  elem(body,"div",code.file+":"+code.line,"mono");
+  if(code.lines?.length){
+    const src=elem(body,"div","","source");
+    src.setAttribute("aria-label","Фрагмент исходного файла");
+    code.lines.forEach((text,i)=>{
+      const row=elem(src,"div","","line");
+      elem(row,"span",code.line+i);elem(row,"code",text);
+    });
+  }else elem(body,"p","Исходный текст не включён в отчёт.");
+  elem(body,"p","Функция указана в операции и найдена в профиле вызовов. Строка указывает на объявление, не на покрытие кода.","notice");
+  elem(body,"p","Вызовы этой функции в проверенных сценариях: "+code.cases.join(", ")+".");
+  const current=lens(state),jumps=elem(body,"div","","choices");
+  // Only link to mapped visits with the same project and observed code location.
+  const seen=new Set([current.case+":"+current.index]);
+  for(const entity of Object.keys(entities)){
+    const count=new Map();
+    for(const {node,key} of route({entity})){
+      const visit=count.get(node)||0;
+      count.set(node,visit+1);
+      const other=key&&links[key];
+      if(!other||other.project!==current.project)continue;
+      const identity=other.case+":"+other.index;
+      if(seen.has(identity))continue;
+      const index=other.operations.findIndex(s=>s.code?.file===code.file&&s.code.symbol===code.symbol&&s.code.line===code.line);
+      if(index===-1)continue;
+      seen.add(identity);
+      act(jumps,entities[entity].label+" · "+other.case+" · шаг "+other.index+" →",
+          ()=>commit({entity,node,visit,op:index,depth:3},{focusPanel:true}));
+    }
+  }
+}
+function renderPanel(){
+  const body=$("panel-body"),heading=$("inspector-title"),e=entities[state.entity],d=lens(state);
+  const m=meta[state.node],op=d?.operations[state.op],selected=visits(state);
+  body.replaceChildren();
+  const tag=(text,theme)=>elem(body,"span",text,"tag "+theme);
+  const para=(text,style="")=>elem(body,"p",text,style);
+  const actions=()=>elem(body,"div","","panel-actions");
+  $("panel-index").textContent=m?"Инспектор · "+(state.depth+1)+" / "+(maxDepth(state)+1):"Инспектор · сущность";
+  if(!m){
+    heading.textContent=e.label;
+    tag("Маршрут по модели","model");
+    if(e.facts){
+      const box=elem(body,"div","","facts");
+      for(const [k,v] of Object.entries(e.facts)){
+        const f=elem(box,"div","","fact");elem(f,"small",k);elem(f,"b",v);
+      }
+    }
+    if(e.memo)para(e.memo);
+    para("Откройте узел на карте или начните с одного из правил.");
+    const bar=actions(),seen=new Set();
+    for(const {node,key} of route(state)){
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      act(bar,meta[node].title+" →",()=>openNode(node,"inspect"),seen.size===1?"tool primary":"tool");
+    }
+    return;
+  }
+  if(!selected.length)para("Вне маршрута · "+e.label+". Разбираем другой пример, а не действие выбранной сущности.","outside");
+  choices(body,selected.map((v,i)=>"Визит "+(i+1)+" · узел "+v.position),"visit");
+  if(state.depth===0){
+    heading.textContent=m.title;
+    tag("Узел бизнес-модели","model");
+    if(m.note)para(m.note);
+    if(d)para(d.rule+" · "+d.text);
+    else para("Здесь задана только связь модели. Привязанной проверки нет.");
+  }else if(state.depth===1){
+    heading.textContent=d.text;
+    tag(d.rule+" · спецификация","spec");
+    para("Отдельная проверка: "+d.case+" · "+d.title);
+  }else{
+    tag(d.case+" · "+(statuses[d.status]||d.status),d.status==="passed"?"trace":"model");
+    para((d.project==="project"?"Шаг ":d.project+" · шаг ")+d.index+" · "+d.step);
+    if(state.depth===2){
+      heading.textContent=d.title;
+      para("Это отдельный сценарий, а не запись исполнения сущности "+e.label+".","notice");
+      if(d.operations.length)para("Операции шага: "+d.operations.map(o=>o.name).join(" → ")+".");
+      else para("Нет подтверждённых операций этого шага. Проверьте статус, порядок и родительские связи в трассе.");
+    }else{
+      choices(body,d.operations.map((o,i)=>(i+1)+". "+o.name),"op");
+      if(state.depth===3){
+        heading.textContent=op.name;
+        if(op.before!=null&&op.after!=null)para("Состояние: "+op.before+" → "+op.after);
+        if(op.code)para("Функция: "+op.code.symbol+"()");
+        else para("Нет однозначной связи с кодом. Список вызовов всего сценария не доказывает, что они относятся к этому шагу.","notice");
+      }else{
+        heading.textContent=op.code.symbol+"()";
+        codePanel(body,op);
+      }
+      const trace=elem(body,"details","","mono");
+      elem(trace,"summary","Трасса и родитель шага");
+      elem(trace,"div","trace · "+d.trace);
+      elem(trace,"div","step · "+d.parent);
+      elem(trace,"div","operation · "+op.id);
+    }
+  }
+  const bar=actions();
+  if(state.depth<maxDepth(state)){
+    const label=["Открыть правило →","К сценарию →","К операции →","К коду →"][state.depth];
+    act(bar,label,()=>goDepth(state.depth+1),"tool primary").id="next";
+  }
+  if(state.depth)act(bar,"На уровень выше",()=>goDepth(state.depth-1)).id="up";
+}
+function render(){
+  for(const b of document.querySelectorAll("button[data-entity]"))b.setAttribute("aria-pressed",String(b.dataset.entity===state.entity));
+  $("back").disabled=!(history.state?.idx>0);
+  const outside=!!state.node&&!visits(state).length;
+  $("route-label").classList.toggle("outside",outside);
+  $("route-label").textContent=entities[state.entity].label+(outside?" · вне маршрута":"");
+  navigation();draw();renderPanel();
+  $("announcement").textContent=$("inspector-title").textContent+" · "+$("panel-index").textContent;
+}
+document.title=title+" · Scenario Explorer";
+$("page-title").textContent=title;
+if(warnings.length)$("warnings").textContent="Есть замечания в Scenario Explorer: "+warnings.join(", ")+". Сверьте статус и одобрение исходных отчётов.";
+for(const [entity,e] of Object.entries(entities)){
+  const b=act($("entities"),e.label,()=>commit({entity,node:state.node,depth:state.depth}),"chip");
+  b.id="entity-"+entity;b.dataset.entity=entity;
+}
+$("inspect").onclick=()=>showInspector("inspect");
+$("dismiss").onclick=()=>drawer.close();
+drawer.addEventListener("close",()=>{if(compact.matches&&$(returnTo))$(returnTo).focus();});
+drawer.addEventListener("click",event=>{if(event.target===drawer)drawer.close();});
+$("back").onclick=()=>{if(history.state?.idx>0)history.back();};
+$("reset").onclick=()=>commit({entity:state.entity,node:"",depth:0},{reset:true});
+function restore(){state=readHash();render();if(drawer.open)showInspector();}
+addEventListener("popstate",restore);
+addEventListener("hashchange",()=>{if(href(readHash())!==href(state))restore();});
+compact.addEventListener("change",moveInspector);
+moveInspector();render();
+if(compact.matches&&state.node)showInspector("node-"+state.node);
+</script>
+</body>
+</html>
