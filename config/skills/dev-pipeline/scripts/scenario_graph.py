@@ -150,13 +150,13 @@ def sequence(spans):
     return "\n".join(rows) + "\n"
 
 
-def publish(cases, version, files, locked, full=False):
+def publish(cases, version, files, locked, full=False, contracts=None):
     entries = {}
     edges, incomplete, symbols = graph(files)
     paths = {}
     observed = {}
     links = []
-    errors = []
+    errors = list(contracts.get("errors", [])) if contracts else []
     if not locked:
         errors.append(
             "Нет одобрения текущего контракта или отсутствует scenarios.lock.json"
@@ -182,6 +182,16 @@ def publish(cases, version, files, locked, full=False):
                 observed[sid].setdefault(path, []).append(symbol)
         links.extend([[k, c["uc"]] for k in c["requirements"]])
         links.append([c["uc"], sid])
+        if c.get("operation"):
+            op = "OP-" + c["operation"]
+            links.append([sid, op])
+            if status != "stale":
+                links.extend(
+                    [
+                        [op, f"{sid}:{run['run_id']}:HTTP-{row['index']}"]
+                        for row in run.get("http", {}).get("exchanges", [])
+                    ]
+                )
         links.extend([[sid, k] for k in [*c["invariants"], *c["bugs"]]])
         if run.get("test") and status != "stale":
             links.extend([[sid, run["test"]], [run["test"], run["trace_id"]]])
@@ -216,6 +226,7 @@ def publish(cases, version, files, locked, full=False):
             links=links + [list(e) for e in edges],
             dependencies=edges,
             incomplete=incomplete,
+            **({"contracts": contracts} if contracts else {}),
         ),
     )
     if full and not errors:
@@ -246,12 +257,23 @@ def publish(cases, version, files, locked, full=False):
         invariants=len({i for c in cases.values() for i in c["invariants"]}),
         confirmed_invariants=len(confirmed),
     )
-    data = dict(version=version, scenarios=entries, metrics=metrics, errors=errors)
+    data = dict(
+        version=version,
+        scenarios=entries,
+        metrics=metrics,
+        errors=errors,
+        **({"contracts": contracts} if contracts else {}),
+    )
     save(OUT / "coverage.json", metrics)
     save(OUT / "scenario-manifest.json", data)
     save(
         REPORT / "consistency-report.json",
-        dict(metrics=metrics, errors=errors, version=version),
+        dict(
+            metrics=metrics,
+            errors=errors,
+            version=version,
+            **({"contracts": contracts} if contracts else {}),
+        ),
     )
     html = (SCRIPTS / "scenario.html").read_text(encoding="utf-8")
 

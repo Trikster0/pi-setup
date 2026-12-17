@@ -46,14 +46,82 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: python3 -m pip install PyYAML==6.0.5
+      - name: Detect the optional TypeSpec profile
+        id: profile
+        run: |
+          python3 - <<'PYPROFILE'
+          import json, os, pathlib, yaml
+          spec = yaml.safe_load(pathlib.Path("spec/scenarios.yaml").read_bytes())
+          lock = pathlib.Path("spec/scenarios.lock.json")
+          active = "contracts" in spec or (lock.exists() and "api" in json.loads(lock.read_bytes()))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"enabled={str(active).lower()}", file=out)
+          PYPROFILE
+      - uses: actions/setup-python@v5
+        if: steps.profile.outputs.enabled == 'true'
+        with:
+          python-version: "3.12.16"
+      - uses: actions/setup-node@v4
+        if: steps.profile.outputs.enabled == 'true'
+        with:
+          node-version: "24.24.0"
       - name: Install project and runner dependencies
         run: |
           args=()
           if [[ -n "$REQUIREMENTS" ]]; then args+=(-r "$REQUIREMENTS"); fi
           python3 -m pip install -r "$SCRIPTS/scenario-requirements.txt" "${args[@]}"
+      - name: Install pinned TypeSpec tools only for enabled projects
+        if: steps.profile.outputs.enabled == 'true'
+        run: |
+          python3 -m pip install --only-binary=:all: --require-hashes -r "$SCRIPTS/typespec-tools/requirements.lock"
+          npm ci --prefix "$SCRIPTS/typespec-tools" --ignore-scripts --no-audit --no-fund
+      - name: Check externally configured TypeSpec release decision
+        if: steps.profile.outputs.enabled == 'true'
+        env:
+          RELEASE: ${{ vars.PI_TYPESPEC_RELEASE }}
+          REVISION: ${{ vars.PI_TYPESPEC_BASELINE_REVISION }}
+          BASELINE_FILE: ${{ vars.PI_TYPESPEC_BASELINE_FILE }}
+          EXPECTED: ${{ vars.PI_TYPESPEC_BASELINE_SHA256 }}
+        run: |
+          if [[ "$RELEASE" == first-release ]]; then
+            [[ -z "$REVISION$BASELINE_FILE$EXPECTED" ]]
+          else
+            [[ -z "$RELEASE" && "$REVISION" =~ ^[0-9a-f]{40}$ && -n "$BASELINE_FILE" && "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          fi
+      - uses: actions/checkout@v4
+        if: steps.profile.outputs.enabled == 'true' && vars.PI_TYPESPEC_RELEASE != 'first-release'
+        with:
+          ref: ${{ vars.PI_TYPESPEC_BASELINE_REVISION }}
+          path: .pi/typespec-baseline
+          persist-credentials: false
+      - name: Stage and verify the externally pinned baseline
+        if: steps.profile.outputs.enabled == 'true' && vars.PI_TYPESPEC_RELEASE != 'first-release'
+        env:
+          BASELINE_FILE: ${{ vars.PI_TYPESPEC_BASELINE_FILE }}
+          EXPECTED: ${{ vars.PI_TYPESPEC_BASELINE_SHA256 }}
+        run: |
+          python3 - <<'PYBASE'
+          import hashlib, os, pathlib
+          root = pathlib.Path(".pi/typespec-baseline").resolve()
+          source = (root / os.environ["BASELINE_FILE"]).resolve()
+          if not source.is_relative_to(root) or not source.is_file() or source.stat().st_size > 16_000_000:
+              raise SystemExit("Baseline must be a regular artifact inside the pinned checkout (max 16 MB)")
+          raw = source.read_bytes()
+          if hashlib.sha256(raw).hexdigest() != os.environ["EXPECTED"]:
+              raise SystemExit("Trusted TypeSpec baseline digest mismatch")
+          dest = pathlib.Path(os.environ["RUNNER_TEMP"]) / "pi-typespec-baseline.json"
+          dest.write_bytes(raw)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"PI_TYPESPEC_BASELINE={dest}", file=env)
+          PYBASE
+          bash "$SCRIPTS/typespec-tools/install-oasdiff-linux.sh" "$RUNNER_TEMP/pi-typespec-bin"
+          echo "$RUNNER_TEMP/pi-typespec-bin" >> "$GITHUB_PATH"
       - name: Verify the approved application contract
         env:
           PI_SCENARIO_APPROVAL: ${{ vars.PI_SCENARIO_APPROVAL }}
+          PI_TYPESPEC_RELEASE: ${{ vars.PI_TYPESPEC_RELEASE }}
+          PI_TYPESPEC_BASELINE_SHA256: ${{ vars.PI_TYPESPEC_BASELINE_SHA256 }}
         run: |
           args=()
           if [[ -n "$CHANGE" ]]; then args+=(--change "$CHANGE"); fi

@@ -70,6 +70,7 @@ def draft_regression(cases, sid, bug):
         base["uc"],
         sid,
         *base["invariants"],
+        *(["OP-" + base["operation"]] if base.get("operation") else []),
         bug,
         "regression",
     ]
@@ -87,7 +88,17 @@ def draft_regression(cases, sid, bug):
         print(label, value)
 
 
-def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
+def execute(
+    action,
+    sid=None,
+    change=None,
+    bug=None,
+    existing=(),
+    pi=False,
+    implementation=False,
+    *,
+    profile_locked=False,
+):
     config, cases = compile_spec(change)
     if action == "regression" and sid not in cases:
         draft_regression(cases, sid, bug)
@@ -97,18 +108,32 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
     if action == "list":
         emit({k: c["name"] for k, c in cases.items()})
         return 0
-    if action == "validate":
+    if action == "validate" and not config.get("contracts"):
         print(f"Проверено сценариев: {len(cases)}")
         return 0
     if action in ("get", "trace", "code", "generate", "regression", "run"):
         require(sid in cases, "Укажите SC-n")
-        if action == "get":
+        if action == "get" and not config.get("contracts"):
             emit(cases[sid])
             return 0
         if action in ("generate", "regression"):
             require(action != "regression" or bug, "Укажите --bug BUG-n")
             generate(cases[sid], config["runner"], bug)
             return 0
+    if config.get("contracts"):
+        require(
+            profile_locked,
+            "Профиль TypeSpec изменился перед запуском: повторите под блокировкой проекта",
+        )
+        from scenario_profile import execute as profile_action
+
+        return profile_action(
+            action, sid, change, existing, pi, implementation, config, cases
+        )
+    require(
+        action not in ("codegen", "codegen-check"),
+        "В проекте не включён профиль TypeSpec (contracts)",
+    )
     version, files = snapshot(config)
     lock = read_json(LOCK, {})
     if action == "freeze":
@@ -138,7 +163,10 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
         # Later verification must allow the implementation to change this hash.
         if pi:
             require(
-                all(item["code"] == version["code"] for item in lock["evidence"].values()),
+                all(
+                    item["code"] == version["code"]
+                    for item in lock["evidence"].values()
+                ),
                 "Файлы изменены после freeze до implementation. Сверьте изменения с исходным прогоном QA.",
             )
         print("QA: критерии одобрены", approved)
@@ -171,11 +199,37 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
         return int(entry["status"] in ("missing", "stale"))
     if action == "run":
         return int(data["scenarios"][sid]["status"] != "passed")
-    if action == "serve":
-        serve(change)
+    if action == "prepare-serve":
         return 0
     emit(dict(metrics=data["metrics"], errors=data["errors"]))
     return int(bool(data["errors"]))
+
+
+def dispatch(
+    action,
+    sid=None,
+    change=None,
+    bug=None,
+    existing=(),
+    pi=False,
+    implementation=False,
+    held=None,
+):
+    from scenario_profile import enabled, project_lock
+
+    if enabled():
+        with project_lock(pi, held):
+            return execute(
+                action,
+                sid,
+                change,
+                bug,
+                existing,
+                pi,
+                implementation,
+                profile_locked=True,
+            )
+    return execute(action, sid, change, bug, existing, pi, implementation)
 
 
 def serve(change):
@@ -202,7 +256,7 @@ def serve(change):
             if not match:
                 return self.send_error(404)
             try:
-                execute("run", match[1], change)
+                dispatch("run", match[1], change)
             except Exception as exc:
                 print(exc, file=sys.stderr)
                 return self.send_error(500)
@@ -219,7 +273,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices="validate list get trace code generate regression run freeze ready review drift impact verify serve".split(),
+        choices=[
+            "validate",
+            "list",
+            "get",
+            "trace",
+            "code",
+            "generate",
+            "regression",
+            "run",
+            "freeze",
+            "ready",
+            "review",
+            "drift",
+            "impact",
+            "verify",
+            "serve",
+            "codegen",
+            "codegen-check",
+        ],
     )
     parser.add_argument("id", nargs="?")
     parser.add_argument("--change")
@@ -228,10 +300,31 @@ def main():
         "--existing", action="append", default=[], metavar="SC-n=REASON"
     )
     parser.add_argument("--pi", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--lock-held", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--implementation",
+        action="store_true",
+        help="Разрешённая запись SDK для standalone после freeze/review",
+    )
     args = parser.parse_args()
     try:
-        return execute(
-            args.action, args.id, args.change, args.bug, args.existing, args.pi
+        if args.action == "serve":
+            require(
+                not (args.pi or args.lock_held),
+                "Запускайте Scenario Explorer отдельно от блокировки Pi",
+            )
+            dispatch("prepare-serve", change=args.change)
+            serve(args.change)
+            return 0
+        return dispatch(
+            args.action,
+            args.id,
+            args.change,
+            args.bug,
+            args.existing,
+            args.pi,
+            args.implementation,
+            args.lock_held,
         )
     except Exception as exc:
         print(f"Scenario Gate: {exc}", file=sys.stderr)

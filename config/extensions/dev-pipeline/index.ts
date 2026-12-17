@@ -1,9 +1,9 @@
 // Thin pi binding for the dev-pipeline controller (D1): one tool, no logic of its own.
 // Runtime imports: CONFIG_DIR_NAME + withFileMutationQueue (pi), Type (typebox),
 // StringEnum (pi-ai). Everything else is a type import or a node builtin.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
-import { readFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { readFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StringEnum } from "@earendil-works/pi-ai";
 import * as piSdk from "@earendil-works/pi-coding-agent";
@@ -33,7 +33,7 @@ const { CONFIG_DIR_NAME } = piSdk;
 
 // Cross-process fail-closed lock. A stale lock after a crash requires manual inspection;
 // it is never removed automatically while a gate might still be running.
-async function withDiskLock<T>(statePath: string, fn: () => Promise<T>): Promise<T> {
+async function withDiskLock<T>(statePath: string, fn: (owner: string) => Promise<T>): Promise<T> {
   const lock = `${statePath}.lock`;
   mkdirSync(join(statePath, ".."), { recursive: true });
   try { mkdirSync(lock); } catch (error) {
@@ -42,7 +42,11 @@ async function withDiskLock<T>(statePath: string, fn: () => Promise<T>): Promise
     }
     throw error;
   }
-  try { return await fn(); } finally { rmSync(lock, { recursive: true }); }
+  try {
+    const owner = randomUUID();
+    writeFileSync(join(lock, "owner"), owner, { flag: "wx", mode: 0o600 });
+    return await fn(owner);
+  } finally { rmSync(lock, { recursive: true }); }
 }
 
 type MutationQueue = <T>(filePath: string, fn: () => Promise<T>) => Promise<T>;
@@ -63,7 +67,7 @@ const runQueued: MutationQueue =
 
 // Even trace readers can publish reports. Queue all controller operations before
 // taking the on-disk lock, which still rejects competing processes.
-function exclusive<T>(statePath: string, fn: () => Promise<T>): Promise<T> {
+function exclusive<T>(statePath: string, fn: (owner: string) => Promise<T>): Promise<T> {
   return runQueued(statePath, () => withDiskLock(statePath, fn));
 }
 
@@ -93,6 +97,9 @@ const SCENARIO_TOOLS = {
   get_scenario_code: ["code", "Показать наблюдавшиеся функции SC-n"],
   generate_regression_test: ["regression", "Подготовить теги BUG-n и шаги для подтверждения дефекта SC-n"],
   verify_acceptance: ["verify", "Запустить все сценарии с проверкой контракта и инвариантов"],
+  freeze_scenarios: ["freeze", "Зафиксировать критерии и доказательства QA на стадии architecture, не одобряя их"],
+  generate_api_client: ["codegen", "Записать одобренный TypeSpec SDK только на стадии implementation; не генерирует шаги тестов"],
+  check_api_client: ["codegen-check", "Сверить TypeSpec SDK с одобренной чистой сборкой без изменения файлов"],
 } as const;
 
 // Only allow paths inside the project's preparation directories. A missing
@@ -112,6 +119,47 @@ function isPreparationPath(cwd: string, path: unknown): boolean {
 function scenarioEnabled(cwd: string): boolean {
   return ["scenarios.yaml", "scenarios.lock.json", "features"].some((name) =>
     existsSync(join(cwd, "spec", name)));
+}
+
+function readIfPresent(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+// The CLI parses and validates the real profile. The write guard also recognizes
+// a lock from which a profile was removed, so deleting the YAML key cannot relax it.
+function apiProfile(cwd: string): boolean {
+  const config = readIfPresent(join(cwd, "spec", "scenarios.yaml"));
+  const lock = readIfPresent(join(cwd, "spec", "scenarios.lock.json"));
+  return /(?:^|[\s{,?])["']?contracts["']?\s*:/m.test(config) || /"api"\s*:/.test(lock);
+}
+
+function isGeneratedPath(cwd: string, input: unknown): boolean {
+  if (typeof input !== "string") return false;
+  const path = resolve(cwd, input);
+  const target = join(cwd, "generated");
+  const within = (value: string, root: string) => value === root || value.startsWith(root + sep);
+  if (within(path, target)) return true;
+  // Resolve the nearest extant ancestor to cover writes to new files via a link.
+  let current = path;
+  for (;;) {
+    try {
+      return within(resolve(realpathSync(current), relative(current, path)), join(realpathSync(cwd), "generated"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const parent = resolve(current, "..");
+      if (parent === current) return false;
+      current = parent;
+    }
+  }
+}
+
+function scenarioArgs(action: string, task: string, owner: string, extra: string[] = []): string[] {
+  return [SCENARIO, action, ...extra, "--change", task, "--pi", "--lock-held", owner];
 }
 
 function scenarioPython(): string {
@@ -232,6 +280,9 @@ export default function devPipelineController(pi: ExtensionAPI): void {
     try {
       state = loadState(join(ctx.cwd, CONFIG_DIR_NAME, "pipeline-state.json"));
       if (writing) {
+        if ("path" in input && apiProfile(ctx.cwd) && isGeneratedPath(ctx.cwd, input.path)) {
+          return { block: true, reason: "dev-pipeline: generated/ управляется одобренной генерацией. Используй generate_api_client на стадии implementation." };
+        }
         if (!state || (state.stage !== "requirements" && state.stage !== "architecture")) return;
         if ("path" in input && isPreparationPath(ctx.cwd, input.path)) return;
         return {
@@ -304,22 +355,31 @@ export default function devPipelineController(pi: ExtensionAPI): void {
             const state = current();
             if (!state) return refuse(`нет активной задачи: файл ${statePath} отсутствует`);
             if (kind === "scenarios") {
-              const reviewed = await pi.exec(scenarioPython(), [SCENARIO, "review", "--change", state.task], { cwd: ctx.cwd });
+              const reviewed = await exclusive(statePath, async (owner) => {
+                const latest = current();
+                if (latest?.task !== state.task || latest.created_at !== state.created_at)
+                  throw new Error("Задача изменилась перед просмотром критериев");
+                return pi.exec(scenarioPython(), scenarioArgs("review", state.task, owner), { cwd: ctx.cwd });
+              });
               if (reviewed.code !== 0) return refuse(reviewed.stderr || reviewed.stdout);
               const { sha256 } = JSON.parse(reviewed.stdout);
-              if (!/^[a-f0-9]{64}$/.test(sha256)) return refuse("Некорректный хеш критериев");
+              if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) return refuse("Некорректный хеш критериев");
               const accepted = await ctx.ui.confirm(
                 "Независимая проверка критериев приёмки",
                 "Задача " + state.task + ". Проверены изменения тестов, удалённые сценарии и основания RED или исходного PASS?\n" + reviewed.stdout,
               );
               if (!accepted) return refuse("Критерии не одобрены");
-              return await exclusive(statePath, async () => {
+              return await exclusive(statePath, async (owner) => {
                 const latest = current();
                 if (latest?.task !== state.task || latest.created_at !== state.created_at)
                   return refuse("Задача изменилась во время подтверждения");
                 const lock = readFileSync(join(ctx.cwd, "spec", "scenarios.lock.json"));
                 if (createHash("sha256").update(lock).digest("hex") !== sha256)
                   return refuse("Критерии изменились во время подтверждения");
+                // Artifact inputs may change even if the frozen file did not.
+                const rechecked = await pi.exec(scenarioPython(), scenarioArgs("review", state.task, owner), { cwd: ctx.cwd });
+                if (rechecked.code !== 0 || JSON.parse(rechecked.stdout).sha256 !== sha256)
+                  return refuse("Критерии изменились во время подтверждения: " + (rechecked.stderr || rechecked.stdout));
                 const next = { ...latest, scenarioApproval: sha256, updated_at: new Date().toISOString() };
                 saveState(statePath, next);
                 return report({ ok: true, state: next });
@@ -366,12 +426,12 @@ export default function devPipelineController(pi: ExtensionAPI): void {
 
           case "advance": {
             return report(
-              await exclusive(statePath, async () => {
+              await exclusive(statePath, async (owner) => {
                 const state = current();
                 if (!state) return { ok: false, reason: `нет активной задачи: файл ${statePath} отсутствует` };
                 const scenarios = Boolean(state.scenarioApproval) || scenarioEnabled(ctx.cwd);
                 if (state.stage === "architecture" && scenarios) {
-                  const ready = await pi.exec(scenarioPython(), [SCENARIO, "ready", "--change", state.task, "--pi"], { cwd: ctx.cwd });
+                  const ready = await pi.exec(scenarioPython(), scenarioArgs("ready", state.task, owner), { cwd: ctx.cwd });
                   if (ready.code !== 0) return { ok: false, reason: "Scenario QA: " + (ready.stderr || ready.stdout) };
                 }
                 let gatesExit: number | undefined;
@@ -394,7 +454,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
                   }
                 }
                 if (state.stage === "verification" && gatesExit === 0 && scenarios) {
-                  const gate = await pi.exec(scenarioPython(), [SCENARIO, "verify", "--change", state.task, "--pi"], { cwd: ctx.cwd });
+                  const gate = await pi.exec(scenarioPython(), scenarioArgs("verify", state.task, owner), { cwd: ctx.cwd });
                   if (gate.code !== 0) return { ok: false, reason: "Scenario Gate: " + (gate.stderr || gate.stdout) };
                 }
                 const applied = applyAdvance(state, gatesExit);
@@ -488,7 +548,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
       const statePath = join(ctx.cwd, CONFIG_DIR_NAME, "pipeline-state.json");
       try {
-        return await exclusive(statePath, async () => {
+        return await exclusive(statePath, async (owner) => {
         const state = loadState(statePath);
         if (!state) {
           return refuse(`нет активной задачи: файл ${statePath} отсутствует; проверка не выполнена`);
@@ -524,7 +584,7 @@ export default function devPipelineController(pi: ExtensionAPI): void {
           );
         }
         const scenarios = (state.scenarioApproval || scenarioEnabled(ctx.cwd))
-          ? await pi.exec(scenarioPython(), [SCENARIO, "drift", "--change", state.task, "--pi"], { cwd: ctx.cwd })
+          ? await pi.exec(scenarioPython(), scenarioArgs("drift", state.task, owner), { cwd: ctx.cwd })
           : null;
         if (scenarios) lines.push("Scenario Gate: " + (scenarios.stdout || scenarios.stderr));
         const failed = (scenarios !== null && scenarios.code !== 0) || checked.code !== 0 || (spec !== null && spec.code !== 0) || broken.length > 0 || missing.length > 0;
@@ -558,15 +618,29 @@ export default function devPipelineController(pi: ExtensionAPI): void {
       parameters: Type.Object({
         id: Type.Optional(Type.String({ pattern: "^SC-[0-9]+$" })),
         bug: Type.Optional(Type.String({ pattern: "^BUG-[0-9]+$" })),
+        existing: Type.Optional(Type.Array(Type.String({ pattern: "^SC-[0-9]+=.+" }), {
+          description: "Только freeze_scenarios: SC-n=основание ранее подтверждённого поведения",
+        })),
       }),
       async execute(_callId, params, signal, _update, ctx) {
         const path = join(ctx.cwd, CONFIG_DIR_NAME, "pipeline-state.json");
         try {
-          return await exclusive(path, async () => {
+          return await exclusive(path, async (owner) => {
             const state = loadState(path);
             if (!state) return refuse("нет активной задачи");
-            const args = [SCENARIO, action, ...(params.id ? [params.id] : []),
-              "--change", state.task, "--pi", ...(params.bug ? ["--bug", params.bug] : [])];
+            if (action === "codegen" && (state.stage !== "implementation" || !state.scenarioApproval))
+              return refuse("Генерация SDK разрешена только в implementation с сохранённым scenarioApproval");
+            if (action === "freeze" && state.stage !== "architecture")
+              return refuse("Критерии QA фиксируются на стадии architecture");
+            if (params.existing && action !== "freeze")
+              return refuse("Параметр existing поддерживается только freeze_scenarios");
+            if (["codegen", "codegen-check", "freeze"].includes(action) && (params.id || params.bug))
+              return refuse("Для этого действия не указывай id или bug");
+            const args = scenarioArgs(action, state.task, owner, [
+              ...(params.id ? [params.id] : []),
+              ...(params.bug ? ["--bug", params.bug] : []),
+              ...(params.existing ?? []).flatMap((proof: string) => ["--existing", proof]),
+            ]);
             const run = await pi.exec(scenarioPython(), args, { cwd: ctx.cwd, signal });
             const output = [run.stdout, run.stderr].filter(Boolean).join("\n");
             return {

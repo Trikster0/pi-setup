@@ -75,10 +75,8 @@ def rust_result(features, case, telemetry):
     )
 
 
-def run_case(config, case, version):
+def run_case(config, case, version, *, http=None, client_root=None, persist=True):
     sid = case["id"]
-    allure = REPORT / "allure-results"
-    allure.mkdir(parents=True, exist_ok=True)
     start = time.time_ns()
     run_id = uuid.uuid4().hex
     result = dict(
@@ -104,10 +102,39 @@ def run_case(config, case, version):
             SCENARIO_RESULT=str(target),
             SCENARIO_SPANS=str(Path(tmp) / "spans.json"),
         )
+        wire = None
+        if http and case.get("operation"):
+            op = case["operation"]
+            wire = dict(
+                document=http["document"],
+                id=sid,
+                operation={"id": op, **http["operations"][op]},
+                case=http["cases"][sid],
+                evidence=str(Path(tmp) / "http.json"),
+                client_root=str(client_root.resolve())
+                if client_root is not None
+                else None,
+            )
+            wire_path = Path(tmp) / "http-context.json"
+            save(wire_path, wire)
+            env.update(
+                SCENARIO_HTTP_CONTEXT=str(wire_path),
+                SCENARIO_HTTP_CLIENT="sdk" if client_root is not None else "raw",
+            )
+        else:
+            env.pop("SCENARIO_HTTP_CONTEXT", None)
+            env.pop("SCENARIO_HTTP_CLIENT", None)
         if config["runner"] == "python":
             env["PYTHONPYCACHEPREFIX"] = str(Path(tmp) / "bytecode")
             env["PYTHONPATH"] = os.pathsep.join(
-                filter(None, [str(SCRIPTS), env.get("PYTHONPATH")])
+                filter(
+                    None,
+                    [
+                        str(SCRIPTS),
+                        str(client_root.resolve()) if client_root is not None else None,
+                        env.get("PYTHONPATH"),
+                    ],
+                )
             )
             cmd = [
                 sys.executable,
@@ -172,7 +199,21 @@ def run_case(config, case, version):
                             f"{key}: {e}" for e in violations(rule, result["spans"])
                         )
                     result["status"] = "failed" if result["errors"] else "passed"
-            if result["status"] != "passed":
+            if wire:
+                from scenario_http import assess
+
+                result["behavior"] = result["status"]
+                evidence = read_json(Path(wire["evidence"]), [])
+                issues = assess(wire, evidence, require_sdk=client_root is not None)
+                result["http"] = dict(
+                    status="failed" if issues else "passed",
+                    exchanges=evidence if not issues else [],
+                    errors=issues,
+                )
+                if issues:
+                    result["status"] = "failed"
+                    result["errors"].extend("HTTP: " + issue for issue in issues)
+            elif result["status"] != "passed":
                 print((proc.stdout + proc.stderr)[-3000:], file=sys.stderr)
         except (
             OSError,
@@ -181,7 +222,14 @@ def run_case(config, case, version):
             KeyError,
             subprocess.TimeoutExpired,
         ) as exc:
-            result["errors"].append(str(exc))
+            if wire:
+                message = f"Сбой инструмента API-сценария: {type(exc).__name__}"
+                result.setdefault("behavior", result["status"])
+                result["http"] = dict(status="failed", exchanges=[], errors=[message])
+                result["errors"].append(message)
+            else:
+                result["errors"].append(str(exc))
+            result["status"] = "error"
     end = time.time_ns()
     result["duration_ms"] = round((end - start) / 1e6, 2)
     result["trace_id"] = next(
@@ -189,18 +237,29 @@ def run_case(config, case, version):
     )
     for s in result["spans"]:
         s.update({"spec.scenario_id": sid, "spec.use_case_id": case["uc"]})
-    save(OUT / "traces" / f"{sid}.json", result)
+    result["started_ms"] = start // 1000000
+    if persist:
+        publish_run(case, result)
+    return result
+
+
+def publish_run(case, result):
+    sid = case["id"]
     save(
-        allure / f"{sid}-result.json",
+        OUT / "traces" / f"{sid}.json",
+        {k: v for k, v in result.items() if k != "started_ms"},
+    )
+    save(
+        REPORT / "allure-results" / f"{sid}-result.json",
         dict(
-            uuid=run_id,
+            uuid=result["run_id"],
             historyId=sid,
             name=f"{sid} · {case['name']}",
             fullName=sid,
             status="passed" if result["status"] == "passed" else "failed",
             statusDetails={"message": "\n".join(result["errors"])},
-            start=start // 1000000,
-            stop=end // 1000000,
+            start=result["started_ms"],
+            stop=result["started_ms"] + round(result["duration_ms"]),
             labels=[
                 {"name": "suite", "value": "Scenario Gate"},
                 {"name": "feature", "value": case["uc"]},
@@ -208,4 +267,3 @@ def run_case(config, case, version):
             steps=[{"name": s["name"], "status": s["status"]} for s in result["steps"]],
         ),
     )
-    return result

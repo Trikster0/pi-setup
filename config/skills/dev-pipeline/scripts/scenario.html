@@ -13,11 +13,12 @@ const states={passed:'Пройден',failed:'Нарушение',stale:'Уст�
 function el(parent,tag,text,cls){const node=document.createElement(tag);node.textContent=text;node.className=cls||'';parent.append(node);return node}
 $('#metrics').textContent='Пройдено '+m.passed+' из '+m.total+'   ·   Проверено инвариантов '+m.confirmed_invariants+' из '+m.invariants+'   ·   '+(data.version.commit||data.version.code).slice(0,12)
 $('#alerts').textContent=data.errors.join(' · ')
+if(data.contracts){const c=data.contracts;el($('header div'),'div',c.profile+' · '+(c.generation?.status||c.status)+' · '+(c.compatibility?.status||'совместимость не подтверждена'))}
 for(const key of Object.keys(m.counts))el($('select'),'option',states[key]).value=key
 let selected=location.hash.substring(1)||cases[0].id
 function draw(){
  const q=$('input').value.toLowerCase(), status=$('select').value
- const list=cases.filter(c=>(!status||c.status===status)&&[c.id,c.name,c.uc,...c.bugs,...Object.keys(c.invariants),...Object.keys(c.requirements)].join(' ').toLowerCase().includes(q))
+ const list=cases.filter(c=>(!status||c.status===status)&&[c.id,c.name,c.uc,c.operation,...c.bugs,...Object.keys(c.invariants),...Object.keys(c.requirements)].join(' ').toLowerCase().includes(q))
  const nav=$('nav');nav.replaceChildren();panel.replaceChildren()
  const c=list.find(c=>c.id===selected)||list[0]
  if(!c){panel.textContent='Сценарии не найдены';return}
@@ -29,6 +30,10 @@ function draw(){
  el(panel,'small',c.uc+' · '+c.goal+' · '+c.file+':'+c.line)
  for(const [id,title] of Object.entries(c.requirements))el(panel,'div',id+' · '+title)
  if(c.bugs.length)el(panel,'div',c.bugs.join(', '))
+ if(c.operation){
+ const op=data.contracts?.operations?.[c.operation];el(panel,'h3','Операция API');el(panel,'code',c.operation+(op?' · '+op.method.toUpperCase()+' '+op.path:''))
+ if(r.http&&c.status!=='stale'){el(panel,'div','HTTP: '+(states[r.http.status]||r.http.status)+' · Поведение: '+(states[r.behavior]||r.behavior));for(const row of r.http.exchanges||[])el(panel,'div','Обмен '+row.index+' · '+row.status+' · '+(row.sdk?'SDK':'исходный HTTP'))}
+ }
  for(const err of r.errors||[])el(panel,'b',err)
  el(panel,'h3','Ожидаемые шаги и результат последнего запуска')
  c.steps.forEach((s,i)=>{const actual=r.steps?.[i];const row=el(panel,'section','');el(row,'b',actual?states[actual.status]||actual.status:'Нет данных',actual?.status||'missing');el(row,'span','  ·  '+s.text)})

@@ -313,7 +313,8 @@ test("T12: фабрика регистрирует инструменты кон
     [...tools.keys()],
     ["pipeline_state", "pipeline_gate", "pipeline_check", "validate_spec", "list_scenarios",
       "get_scenario", "generate_scenario_test", "run_scenario", "get_scenario_trace", "analyze_impact",
-      "check_spec_drift", "get_scenario_code", "generate_regression_test", "verify_acceptance"],
+      "check_spec_drift", "get_scenario_code", "generate_regression_test", "verify_acceptance", "freeze_scenarios",
+      "generate_api_client", "check_api_client"],
     "набор инструментов",
   );
   const h = setup();
@@ -911,7 +912,8 @@ async function emitInput(text: string): Promise<void> {
 test("pipeline tools hidden by default, activated only by an explicit dev-pipeline request", async () => {
   const names = ["pipeline_state", "pipeline_gate", "pipeline_check", "validate_spec", "list_scenarios",
       "get_scenario", "generate_scenario_test", "run_scenario", "get_scenario_trace", "analyze_impact",
-      "check_spec_drift", "get_scenario_code", "generate_regression_test", "verify_acceptance"];
+      "check_spec_drift", "get_scenario_code", "generate_regression_test", "verify_acceptance", "freeze_scenarios",
+      "generate_api_client", "check_api_client"];
   for (const name of names) {
     assert.equal(tools.get(name)?.defaultActive, false, `${name} зарегистрирован неактивным`);
     assert.ok(!activeTools.includes(name), `${name} не активен до запроса`);
@@ -2127,4 +2129,90 @@ test("parallel scenarios and checks queue by project and recover after errors", 
   const conflict = await h.runNamed("run_scenario", { id: "SC-001" });
   assert.match(conflict.content[0].text, /контроллер занят/);
   assert.ok(existsSync(h.statePath + ".lock"));
+});
+
+test("TypeSpec SDK generation requires implementation, approval and the shared project lock", async (t) => {
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "api", mode: "quick", track: "engineering" });
+  mkdirSync(join(h.cwd, "spec"));
+  writeFileSync(join(h.cwd, "spec/scenarios.yaml"), "{runner: python, 'contracts': typespec-python-v1}");
+  const output = join(h.cwd, "generated");
+  const calls = execCalls.length;
+  assert.ok((await h.runNamed("generate_api_client", {})).isError);
+  const state = { ...h.readState(), stage: "implementation" };
+  writeFileSync(h.statePath, JSON.stringify(state));
+  assert.ok((await h.runNamed("generate_api_client", {})).isError);
+  assert.equal(execCalls.length, calls);
+  assert.ok(!existsSync(output));
+  writeFileSync(h.statePath, JSON.stringify({ ...state, scenarioApproval: "a".repeat(64) }));
+  mkdirSync(output);
+  symlinkSync(output, join(h.cwd, "alias"));
+  for (const [tool, path] of [["edit", "generated/client.py"], ["write", "alias/new.py"]]) {
+    const decision = await emitToolCall(toolCall(tool, { path }), h.cwd);
+    assert.ok(decision?.block, tool + " " + path);
+  }
+  assert.ok(!(await emitToolCall(toolCall("write", { path: "src/handler.py" }), h.cwd))?.block);
+  const original = pi.exec;
+  try {
+    pi.exec = async (_cmd, args, opts) => {
+      const owner = readFileSync(h.statePath + ".lock/owner", "utf8");
+      assert.match(owner, /^[a-f0-9-]{36}$/);
+      assert.deepEqual(args.slice(2), ["--change", "api", "--pi", "--lock-held", owner]);
+      assert.equal(opts.cwd, h.cwd);
+      return {code: args[1] === "codegen-check" ? 1 : 0, stdout: args[1], stderr: ""};
+    };
+    assert.equal((await h.runNamed("generate_api_client", {})).content[0].text, "codegen");
+    assert.ok((await h.runNamed("check_api_client", {})).isError);
+    assert.ok(!existsSync(h.statePath + ".lock"));
+    assert.deepEqual(h.readState(), { ...state, scenarioApproval: "a".repeat(64) });
+  } finally { pi.exec = original; }
+});
+
+test("TypeSpec approval rechecks non-lock inputs and does not hold a lock across the confirmation dialog", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "api", mode: "quick", track: "engineering" });
+  mkdirSync(join(h.cwd, "spec"));
+  writeFileSync(join(h.cwd, "spec/scenarios.yaml"), "runner: python\ncontracts: typespec-python-v1\n");
+  writeFileSync(join(h.cwd, "spec/scenarios.lock.json"), "candidate");
+  const sha256 = createHash("sha256").update("candidate").digest("hex");
+  let changed = false;
+  let reviews = 0;
+  let confirmCount = 0;
+  let freezes = 0;
+  h.ctx.ui.confirm = async () => {
+    confirmCount++;
+    assert.ok(!existsSync(h.statePath + ".lock"));
+    changed = true; // An imported .tsp may change with the lock bytes untouched.
+    return true;
+  };
+  const original = pi.exec;
+  try {
+    pi.exec = async (_cmd, args) => {
+      assert.equal(args[args.indexOf("--lock-held") + 1], readFileSync(h.statePath + ".lock/owner", "utf8"));
+      if (args[1] === "freeze") {
+        freezes++;
+        assert.deepEqual(args.slice(2, 4), ["--existing", "SC-401=подтверждено независимо"]);
+      } else {
+        assert.equal(args[1], "review");
+        reviews++;
+      }
+      return changed
+        ? {code: 2, stdout: "", stderr: "импорт TypeSpec изменился"}
+        : {code: 0, stdout: JSON.stringify({sha256}), stderr: ""};
+    };
+    assert.ok((await h.runNamed("freeze_scenarios", {})).isError);
+    assert.equal(await h.run({ action: "advance" }).then((res) => res.isError), undefined);
+    assert.ok(!(await h.runNamed("freeze_scenarios", {existing: ["SC-401=подтверждено независимо"]})).isError);
+    assert.equal(freezes, 1);
+    const approved = await h.run({action: "request_approval", kind: "scenarios"});
+    assert.ok(approved.isError);
+    assert.match(approved.content[0].text, /импорт TypeSpec изменился/);
+    assert.equal(h.readState().scenarioApproval, undefined);
+    assert.equal(reviews, 2);
+    assert.equal(confirmCount, 1);
+    assert.ok(!existsSync(h.statePath + ".lock"));
+  } finally { pi.exec = original; }
 });

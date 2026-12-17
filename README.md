@@ -70,6 +70,8 @@ npm-пакеты расширений (`pi-subagents`, `billion-context`, `pi-le
 
 Профиль подключается в целевом проекте через `spec/scenarios.yaml`. Для прежних спецификаций `UC-n.Sm` установка пакетов и миграция не нужны.
 
+Для Python HTTP/JSON доступен необязательный [профиль TypeSpec → OpenAPI → SDK](config/skills/dev-pipeline/references/typespec-profile.md). Он добавляет проверки генерации и HTTP к прежним одобрениям, не заменяя проверку сохранённых данных. [Пример с письмами](examples/typespec-codegen/README.md).
+
 | Учебный проект | Что проверяет |
 | --- | --- |
 | [python](examples/python) и [rust](examples/rust) | Одна операция пополнения счёта на двух языках |

@@ -1,0 +1,34 @@
+SC-401:
+  exchanges:
+    - request:
+        path: /emails
+        headers: {X-Tenant: A}
+        body: {id: E-7, subject: Synthetic enquiry}
+      status: 200
+      equals: {/status: processed}
+      nonempty: [/taskId]
+SC-402:
+  exchanges:
+    - request:
+        path: /emails
+        headers: {X-Tenant: A}
+        body: {id: E-7, subject: Synthetic enquiry}
+      status: 200
+      equals: {/status: processed}
+      nonempty: [/taskId]
+    - request:
+        path: /emails
+        headers: {X-Tenant: A}
+        body: {id: E-7, subject: Synthetic enquiry}
+      status: 200
+      equals: {/status: processed}
+      nonempty: [/taskId]
+SC-403:
+  exchanges:
+    - request:
+        path: /emails
+        headers: {X-Tenant: A}
+        body: {id: "", subject: Synthetic enquiry}
+      status: 400
+      request_error: {code: minLength, path: /id}
+      equals: {/error: invalid_email}

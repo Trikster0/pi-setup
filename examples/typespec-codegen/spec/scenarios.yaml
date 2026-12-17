@@ -1,0 +1,3 @@
+runner: python
+environment: typespec-email-pilot-v1
+contracts: typespec-python-v1

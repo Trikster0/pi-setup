@@ -16,6 +16,7 @@ from gherkin.pickles.compiler import Compiler
 from spec_check import parse_base, parse_delta
 from spec_merge import merge_capability
 
+CONTRACT_PROFILE = "typespec-python-v1"
 SPEC = Path("spec")
 LOCK = SPEC / "scenarios.lock.json"
 OUT = Path("verification")
@@ -147,6 +148,15 @@ def violations(rule, spans):
     return errors
 
 
+def scenario_tags(children):
+    for child in children:
+        if "scenario" in child:
+            scenario = child["scenario"]
+            yield scenario["id"], [tag["name"][1:] for tag in scenario["tags"]]
+        if "rule" in child:
+            yield from scenario_tags(child["rule"]["children"])
+
+
 def compile_spec(change=None):
     config = mapping(SPEC / "scenarios.yaml")
     require(
@@ -156,9 +166,19 @@ def compile_spec(change=None):
         "Укажите runner (python/rust) и environment",
     )
     require(
-        not set(config) - {"runner", "environment", "environment_keys"},
+        not set(config) - {"runner", "environment", "environment_keys", "contracts"},
         "Неизвестный параметр сценариев",
     )
+    if "contracts" in config:
+        require(
+            config["contracts"] == CONTRACT_PROFILE and config["runner"] == "python",
+            f"contracts: поддерживается только {CONTRACT_PROFILE} с runner: python",
+        )
+    elif LOCK.is_file():
+        require(
+            "api" not in read_json(LOCK),
+            "Из одобренного контракта удалён профиль TypeSpec (contracts)",
+        )
     keys = config.get("environment_keys", [])
     require(
         isinstance(keys, list)
@@ -177,7 +197,7 @@ def compile_spec(change=None):
     reqs = re.findall(
         r"^## (REQ-\d+) (.+)$",
         (SPEC / "requirements.md").read_text(encoding="utf-8"),
-        re.M,
+        re.MULTILINE,
     )
     require(reqs and len(dict(reqs)) == len(reqs), "Нужны уникальные ## REQ-n")
     rules = mapping(SPEC / "invariants.yaml")
@@ -189,6 +209,11 @@ def compile_spec(change=None):
         doc = Parser().parse(path.read_text(encoding="utf-8"))
         doc["uri"] = str(path)
         pickles = Compiler().compile(doc)
+        direct = (
+            dict(scenario_tags(doc["feature"]["children"]))
+            if config.get("contracts") and pickles
+            else {}
+        )
         require(pickles, f"{path}: нет исполняемых сценариев")
         for case in pickles:
             tags = [t["name"][1:] for t in case["tags"]]
@@ -232,6 +257,25 @@ def compile_spec(change=None):
                 == sorted(phases, key=["Context", "Action", "Outcome"].index),
                 f"{where}: ожидаются Given, When, Then",
             )
+            if config.get("contracts"):
+                own = [
+                    tag
+                    for ast_id in case["astNodeIds"]
+                    for tag in direct.get(ast_id, [])
+                    if tag.startswith("OP-")
+                ]
+                inherited = [tag for tag in tags if tag.startswith("OP-")]
+                api = path.is_relative_to(SPEC / "features/api")
+                require(
+                    (
+                        api
+                        and own == inherited
+                        and len(own) == 1
+                        and re.fullmatch(r"OP-[A-Za-z][A-Za-z0-9_]{0,100}", own[0])
+                    )
+                    or (not api and not inherited),
+                    f"{where}: нужен ровно один прямой @OP-operationId на API-сценарии, вне API OP запрещён",
+                )
             cases[sid] = dict(
                 id=sid,
                 name=case["name"],
@@ -246,6 +290,8 @@ def compile_spec(change=None):
                 content_hash=digest(path.read_bytes()),
                 steps=[{"type": s["type"], "text": s["text"]} for s in case["steps"]],
             )
+            if config.get("contracts") and api:
+                cases[sid]["operation"] = own[0][3:]
     require(
         cases and cases.keys() == refs.keys(),
         f"Отсутствуют сценарии {sorted(refs.keys() - cases.keys())}",
@@ -283,10 +329,19 @@ def snapshot(config):
             if d not in ignored
             and not (root == "." and d in ("reports", "verification"))
         )
+        if config.get("contracts"):
+            for name in dirs:
+                path = Path(root) / name
+                require(
+                    not path.is_symlink(),
+                    f"Ссылка запрещена в профиле TypeSpec: {path}",
+                )
         for name in sorted(names):
             p = Path(root) / name
             if name in (".DS_Store", ".coverage") or p == LOCK or p.suffix == ".pyc":
                 continue
+            if config.get("contracts"):
+                require(not p.is_symlink(), f"Ссылка запрещена в профиле TypeSpec: {p}")
             if p.is_file():
                 with p.open("rb") as stream:
                     files[str(p)] = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -312,11 +367,19 @@ def snapshot(config):
     ]
     if config["runner"] == "rust":
         env.append(subprocess.check_output(["rustc", "-Vv"], text=True))
+    api_state = {}
+    contract_parts = [config["change"], config["effective"], contract]
+    if config.get("contracts"):
+        from scenario_contract import inputs
+
+        api_state["api_inputs"] = inputs(files)
+        contract_parts.append(api_state["api_inputs"])
     return dict(
         commit=commit,
         code=fingerprint(files),
         change=config["change"],
         effective=config["effective"],
-        contract=fingerprint([config["change"], config["effective"], contract]),
+        contract=fingerprint(contract_parts),
         environment=fingerprint(env),
+        **api_state,
     ), files

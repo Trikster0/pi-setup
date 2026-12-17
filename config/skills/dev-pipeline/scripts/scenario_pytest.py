@@ -44,7 +44,10 @@ def record_call(frame, event, arg):
 def pytest_bdd_apply_tag(tag, function):
     if tag == sid:
         function.pi_selected = True
-    if tag.startswith(("SC-", "UC-", "REQ-", "BUG-", "INV-")) or tag == "regression":
+    if (
+        tag.startswith(("SC-", "UC-", "REQ-", "BUG-", "INV-", "OP-"))
+        or tag == "regression"
+    ):
         return True
     return None
 

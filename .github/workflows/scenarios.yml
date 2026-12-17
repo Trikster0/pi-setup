@@ -57,3 +57,29 @@ jobs:
             examples/*/verification/
             examples/*/reports/
           retention-days: 7
+
+  typespec-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SCRIPTS: ${{ github.workspace }}/config/skills/dev-pipeline/scripts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.24.0"
+      - run: |
+          python3 -m pip install -r "$SCRIPTS/scenario-requirements.txt"
+          python3 -m pip install --only-binary=:all: --require-hashes -r "$SCRIPTS/typespec-tools/requirements.lock"
+          npm ci --prefix "$SCRIPTS/typespec-tools" --ignore-scripts --no-audit --no-fund
+          bash "$SCRIPTS/typespec-tools/install-oasdiff-linux.sh" "$RUNNER_TEMP/pi-typespec-bin"
+          echo "$RUNNER_TEMP/pi-typespec-bin" >> "$GITHUB_PATH"
+      - run: python3 -m pytest -q config/skills/dev-pipeline/tests/test_typespec_profile.py
+      - working-directory: examples/typespec-codegen
+        run: |
+          export PYTHONPATH="$PWD:$PWD/generated"
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 -m unittest -v test_pilot test_persistence

@@ -8,7 +8,7 @@ from pathlib import Path
 from scenario_spec import LOCK, OUT, digest, read_json, require, save
 
 
-def freeze(cases, version, previous, existing):
+def freeze(cases, version, previous, existing, *, api=None):
     reasons = {}
     for entry in existing:
         sid, _, reason = entry.partition("=")
@@ -30,6 +30,11 @@ def freeze(cases, version, previous, existing):
             run.get("version") == version and run.get("id") == sid and run.get("test"),
             f"{sid}: сначала выполните run на текущих входных данных",
         )
+        if case.get("operation"):
+            require(
+                run.get("http", {}).get("status") == "passed",
+                f"{sid}: исходный прогон не подтвердил HTTP; это не RED на Then",
+            )
         steps = run["steps"]
         expected = case["steps"][: len(steps)]
         require(
@@ -58,6 +63,10 @@ def freeze(cases, version, previous, existing):
             code=version["code"],
             environment=version["environment"],
         )
+        if case.get("operation"):
+            evidence[sid].update(
+                operation=case["operation"], http=run["http"]["exchanges"]
+            )
     save(
         LOCK,
         dict(
@@ -65,6 +74,7 @@ def freeze(cases, version, previous, existing):
             scenarios=sorted(cases),
             retired=sorted(retired),
             evidence=evidence,
+            **({"api": api} if api is not None else {}),
         ),
     )
 
@@ -79,6 +89,17 @@ def candidate(cases, version, lock):
         lock.get("evidence", {}).keys() == cases.keys(),
         "Нет доказательств QA, повторите freeze",
     )
+    if "api_inputs" in version:
+        api = lock.get("api", {})
+        require(
+            api.get("inputs") == version["api_inputs"]
+            and isinstance(api.get("operations"), dict)
+            and isinstance(api.get("expected"), dict)
+            and "openapi.json" in api["expected"],
+            "Типы, инструменты или манифест TypeSpec изменились; повторите freeze",
+        )
+    else:
+        require("api" not in lock, "Удалён профиль TypeSpec одобренного контракта")
     for sid, entry in lock["evidence"].items():
         require(
             entry.get("code")
@@ -90,6 +111,12 @@ def candidate(cases, version, lock):
             ),
             f"{sid}: не подтверждён RED или исходная проверка",
         )
+        if cases[sid].get("operation"):
+            require(
+                entry.get("operation") == cases[sid]["operation"]
+                and bool(entry.get("http")),
+                f"{sid}: нет подтверждённых HTTP-обменов исходного QA",
+            )
     data = LOCK.read_bytes()
     require(json.loads(data) == lock, "Контракт изменён во время проверки")
     return dict(**lock, sha256=digest(data))

@@ -233,3 +233,7 @@ spec merge or commit actually performed. Do not claim time or token savings with
 Stop and escalate unresolved material ambiguity, a required change to approved scope/behavior,
 a critical/major dispute, exhausted review cycles, unavailable required verification, or risk of
 data loss, corruption, or security violation. Give the concrete blocker and evidence.
+
+### Optional TypeSpec profile
+
+If the target project declares `contracts: typespec-python-v1`, read the [TypeSpec profile](references/typespec-profile.md). Use the same independent scenario approval for the frozen input and artifact manifest. Generate the SDK only in implementation; verify it without rewriting. Keep data oracles in the project tests. Do not require the API tools in legacy scenario projects.
