@@ -30,7 +30,7 @@ Include only relevant checks. Order compares the first occurrence of each event.
 
 ## Flow Atlas
 
-Pass `--atlas MODEL.yaml` to `scenario.py verify`, `run SC-n`, `drift` or `serve`. The usual Scenario Explorer links to the standalone `reports/scenario-atlas.html`. This is an optional view, not an approval or a gate. Keep the visual model outside the verified project (or account for it in the snapshot). Rebuild after input changes; the HTML is a snapshot, not a live feed.
+Pass `--atlas MODEL.yaml` to `scenario.py verify`, `run SC-n`, `drift` or `serve`. The usual Scenario Explorer links to the standalone `reports/scenario-atlas.html`. This is an optional view, not an approval or a gate. Keep the visual model outside the verified project (or account for it in the snapshot). Rebuild after input changes; the HTML is a snapshot, not a live feed. With `serve --atlas`, both pages refresh on a rerun in that server, not when another process writes reports with different source permissions.
 
 See [order-flow.yaml](../../../../examples/order-flow.yaml) for a working model:
 

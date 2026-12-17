@@ -209,9 +209,12 @@ function graphic(parent,name,attrs={},text){
 const firstEntity=Object.keys(entities)[0];
 const statuses={passed:"Пройден",failed:"Нарушение",missing:"Нет прогона",stale:"Устарел",error:"Ошибка"};
 function route(s){
-  return entities[s.entity].path.map((visit,i)=>{
-    const [node,key]=visit.split(":");
-    return {node,key:key||meta[node].link,position:i+1};
+  const count=new Map();
+  return entities[s.entity].path.map((entry,i)=>{
+    const [node,key]=entry.split(":");
+    const visit=count.get(node)||0;
+    count.set(node,visit+1);
+    return {node,key:key||meta[node].link,position:i+1,visit};
   });
 }
 function visits(s){return route(s).filter(v=>v.node===s.node);}
@@ -273,7 +276,7 @@ function commit(next,{reset=false,inspect=false,origin="",focusPanel=false}={}){
   else if(focusPanel&&!compact.matches)$("inspector-title").focus();
 }
 
-function openNode(node,origin){commit({entity:state.entity,node,depth:0},{inspect:true,origin});}
+function openNode(node,origin,visit=0){commit({entity:state.entity,node,visit,depth:0},{inspect:true,origin});}
 function goDepth(depth){commit({...state,depth},{focusPanel:true});}
 function trail(){
   const m=meta[state.node],d=lens(state),op=d?.operations[state.op];
@@ -393,10 +396,7 @@ function codePanel(body,op){
   // Only link to mapped visits with the same project and observed code location.
   const seen=new Set([current.case+":"+current.index]);
   for(const entity of Object.keys(entities)){
-    const count=new Map();
-    for(const {node,key} of route({entity})){
-      const visit=count.get(node)||0;
-      count.set(node,visit+1);
+    for(const {node,key,visit} of route({entity})){
       const other=key&&links[key];
       if(!other||other.project!==current.project)continue;
       const identity=other.case+":"+other.index;
@@ -429,10 +429,11 @@ function renderPanel(){
     if(e.memo)para(e.memo);
     para("Откройте узел на карте или начните с одного из правил.");
     const bar=actions(),seen=new Set();
-    for(const {node,key} of route(state)){
+    for(const {node,key,visit} of route(state)){
       if(!key||seen.has(key))continue;
       seen.add(key);
-      act(bar,meta[node].title+" →",()=>openNode(node,"inspect"),seen.size===1?"tool primary":"tool");
+      const label=meta[node].title+(visit?" · визит "+(visit+1):"");
+      act(bar,label+" →",()=>openNode(node,"inspect",visit),seen.size===1?"tool primary":"tool");
     }
     return;
   }

@@ -89,15 +89,28 @@ def validate(model):
 def excerpt(path, symbol, line, sha):
     raw = path.read_bytes()
     require(digest(raw) == sha, f"Файл изменился после проверки: {path.name}")
-    source = raw.decode("utf-8")
+    # Match physical Python lines; splitlines() also splits form feeds in comments.
+    source = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     for stmt in ast.walk(ast.parse(source)):
         if (
             isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
             and stmt.name == symbol.split(".")[-1]
-            and stmt.lineno == line
+            and (
+                stmt.lineno == line
+                or (stmt.decorator_list and stmt.decorator_list[0].lineno == line)
+            )
         ):
-            return source.splitlines()[line - 1 : min(stmt.end_lineno, line + 39)]
+            return source.split("\n")[line - 1 : min(stmt.end_lineno, line + 39)]
     return []
+
+
+def current_run(case, sid, version):
+    run = case["run"]
+    return (
+        case["id"] == run.get("id") == sid
+        and case["status"] == run.get("status") == "passed"
+        and run.get("version") == version
+    )
 
 
 def observed_call(op, run, project, sources):
@@ -122,8 +135,7 @@ def observed_call(op, run, project, sources):
     result["cases"] = [
         sid
         for sid, case in manifest["scenarios"].items()
-        if case["status"] == "passed"
-        and case["run"].get("version") == manifest["version"]
+        if current_run(case, sid, manifest["version"])
         and [path, symbol, line] in case["run"]["calls"]
     ]
     if root / path in sources:
@@ -165,11 +177,7 @@ def evidence(link, projects, sources):
     run = case["run"]
     if case["status"] != "passed":
         return result
-    if (
-        run.get("version") != manifest["version"]
-        or run.get("id") != sid
-        or run.get("status") != "passed"
-    ):
+    if not current_run(case, sid, manifest["version"]):
         result["status"] = "stale"
         return result
     # Match the entire ordered step sequence, not the first matching step name.
@@ -260,3 +268,4 @@ def export(data, files, model, projects, sources):
         allowed.add(resolved)
     html = render(mapping(model), inputs, allowed)
     (REPORT / "scenario-atlas.html").write_text(html, encoding="utf-8")
+    return html

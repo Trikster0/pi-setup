@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.request import urlopen
 
 import pytest
 
@@ -12,8 +13,20 @@ pytest.importorskip("gherkin")
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPTS = ROOT / "config/skills/dev-pipeline/scripts"
 sys.path.insert(0, str(SCRIPTS))
-from scenario_atlas import evidence, validate  # noqa: E402
-from scenario_spec import mapping  # noqa: E402
+from scenario_atlas import evidence, excerpt, validate  # noqa: E402
+from scenario_spec import digest, mapping  # noqa: E402
+
+
+def test_excerpt_uses_python_line_numbers(tmp_path):
+    source = tmp_path / "module.py"
+    # Form feeds separate sections, not physical Python lines.
+    raw = b"# section\f\nother = 1\n@track\ndef submit():\n    return 2\n"
+    source.write_bytes(raw)
+    assert excerpt(source, "submit", 3, digest(raw)) == [
+        "@track",
+        "def submit():",
+        "    return 2",
+    ]
 
 
 def test_repeated_visits_and_edges():
@@ -84,6 +97,10 @@ def test_same_event_different_step_parents():
         assert item["operations"] == [
             dict(id="op" + order, name="Резерв", before="5", after="0", code=None)
         ]
+    # A mismatched run cannot be evidence of reuse, even with a matching version.
+    projects["project"][1]["scenarios"]["SC-309"] = dict(case, id="SC-309")
+    spans[-1]["code.function.name"] = "dispatch"
+    assert resolve(2)["operations"][0]["code"]["cases"] == ["SC-308"]
     spans[-1]["parent"] = "missing"
     assert resolve(2)["operations"] == []
     spans[-1]["trace_id"] = "another"
@@ -148,11 +165,22 @@ def test_cli_export_and_stale_inputs(tmp_path, monkeypatch):
     assert data["free"]["operations"][0]["code"]["symbol"] == "shipping_fee"
     assert data["reserve"]["status"] == "missing" and not data["reserve"]["operations"]
     source = Path("src/inventory.py")
-    cli(*args, "--atlas-source", str(source), expected=1)
-    assert (
-        "def reserve(" in atlas.read_text()
-        and "def shipping_fee(" not in atlas.read_text()
-    )
+    # Another export in the same project must not enable source on this server.
+    with subprocess.Popen(
+        [sys.executable, str(SCRIPTS / "scenario.py"), "serve", *args[1:]],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as server:
+        try:
+            address = server.stdout.readline().strip()
+            assert address.startswith("http://127.0.0.1:")
+            cli(*args, "--atlas-source", str(source), expected=1)
+            assert "def reserve(" in atlas.read_text()
+            assert "def shipping_fee(" not in atlas.read_text()
+            with urlopen(address + "scenario-atlas.html", timeout=5) as response:
+                assert "def reserve(" not in response.read().decode()
+        finally:
+            server.terminate()
     source.write_text(source.read_text() + "\n")
     cli(*args, expected=1)
     assert links()["retry"]["status"] == "stale" and not links()["retry"]["operations"]

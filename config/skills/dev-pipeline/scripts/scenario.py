@@ -87,7 +87,16 @@ def draft_regression(cases, sid, bug):
         print(label, value)
 
 
-def execute(action, sid=None, change=None, bug=None, existing=(), pi=False, atlas=None):
+def execute(
+    action,
+    sid=None,
+    change=None,
+    bug=None,
+    existing=(),
+    pi=False,
+    atlas=None,
+    pages=None,
+):
     config, cases = compile_spec(change)
     if action == "regression" and sid not in cases:
         draft_regression(cases, sid, bug)
@@ -159,7 +168,11 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False, atla
                 "Одобрение изменилось при выполнении",
             )
             archive_retired(cases)
-    data = publish(cases, version, files, locked, full=action == "verify", atlas=atlas)
+    if action == "serve" and atlas:
+        pages = {}
+    data = publish(
+        cases, version, files, locked, full=action == "verify", atlas=atlas, pages=pages
+    )
     if action in ("trace", "code"):
         entry = data["scenarios"][sid]
         emit(
@@ -172,26 +185,23 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False, atla
     if action == "run":
         return int(data["scenarios"][sid]["status"] != "passed")
     if action == "serve":
-        serve(change, atlas, pi)
+        serve(change, atlas, pi, pages)
         return 0
     emit(dict(metrics=data["metrics"], errors=data["errors"]))
     return int(bool(data["errors"]))
 
 
-def serve(change, atlas=None, pi=False):
+def serve(change, atlas, pi, pages):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/":
-                filename = "scenario-report.html"
-            elif (
-                atlas
-                and self.path == "/scenario-atlas.html"
-                and self.headers.get("Host") == address
-            ):
-                filename = "scenario-atlas.html"
+            if pages is not None:
+                if self.headers.get("Host") != address or self.path not in pages:
+                    return self.send_error(404)
+                body = pages[self.path]
+            elif self.path == "/":
+                body = (REPORT / "scenario-report.html").read_bytes()
             else:
                 return self.send_error(404)
-            body = (REPORT / filename).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
@@ -210,7 +220,7 @@ def serve(change, atlas=None, pi=False):
             if not match:
                 return self.send_error(404)
             try:
-                execute("run", match[1], change, pi=pi, atlas=atlas)
+                execute("run", match[1], change, pi=pi, atlas=atlas, pages=pages)
             except Exception as exc:
                 print(exc, file=sys.stderr)
                 return self.send_error(500)
