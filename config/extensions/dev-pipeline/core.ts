@@ -20,6 +20,7 @@ export interface State {
   created_at: string;
   updated_at: string;
   scenarioApproval?: string;
+  planReview?: { sha256: string; id: string };
   approvals: { plan: string | null; spec: string | null };
 }
 
@@ -47,8 +48,9 @@ function requiredApprovals(state: State): (keyof State["approvals"])[] {
   return REQUIRED_APPROVALS[state.mode];
 }
 
-/** Bumped when the state schema changes; an older file is refused, never reinterpreted. */
+/** Keep v2 until a plan is submitted; older controllers refuse to approve the v3 state. */
 const STATE_VERSION = 2;
+export const PLAN_STATE_VERSION = 3;
 const TASK_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 function nowIso(): string {
@@ -70,8 +72,13 @@ function isState(value: unknown): value is State {
   if (typeof value !== "object" || value === null) return false;
   const state = value as Partial<State>;
   const approvals = state.approvals;
+  const planReview = state.planReview;
   return (
-    state.version === STATE_VERSION &&
+    (state.version === STATE_VERSION ? planReview === undefined : (
+      state.version === PLAN_STATE_VERSION && planReview != null && typeof planReview === "object" &&
+      typeof planReview.sha256 === "string" && /^[a-f0-9]{64}$/.test(planReview.sha256) &&
+      typeof planReview.id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(planReview.id)
+    )) &&
     typeof state.task === "string" &&
     typeof state.stage === "string" &&
     Object.hasOwn(NEXT_STAGE, state.stage) &&
@@ -107,7 +114,7 @@ export function loadState(path: string): State | null {
   // so init cannot mistake it for a finished task and overwrite it (T15).
   if (!isState(parsed)) {
     throw new Error(
-      `повреждённый файл состояния ${path}: неверная схема R1 (ожидается version ${STATE_VERSION}); ` +
+      `повреждённый файл состояния ${path}: неверная схема R1 (ожидается version ${STATE_VERSION} или ${PLAN_STATE_VERSION}); ` +
         `пересоздай задачу через pipeline_state init`,
     );
   }

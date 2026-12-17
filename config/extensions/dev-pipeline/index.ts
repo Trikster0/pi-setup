@@ -9,8 +9,10 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import * as piSdk from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { confirmPlan } from "./plan-dialog.ts";
 
 import {
+  PLAN_STATE_VERSION,
   applyAdvance,
   applyApproval,
   buildCheckGatesArgs,
@@ -166,6 +168,10 @@ function scenarioPython(): string {
   return process.env.PI_SCENARIO_PYTHON || "python3";
 }
 
+const PLAN_MAX_LENGTH = 4000;
+const PLAN_MAX_LINES = 40;
+const UNSAFE_PLAN_TEXT = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
 // gatesExit is deliberately absent (R4): only the real check_gates.py exit code decides.
 const StateParams = Type.Object({
   action: StringEnum(["init", "show", "switch", "request_approval", "advance"] as const),
@@ -173,6 +179,11 @@ const StateParams = Type.Object({
   mode: Type.Optional(StringEnum(["quick", "standard", "full"] as const)),
   track: Type.Optional(StringEnum(["exploration", "engineering"] as const)),
   kind: Type.Optional(StringEnum(["plan_and_spec", "plan", "spec", "scenarios"] as const)),
+  plan: Type.Optional(Type.String({
+    maxLength: PLAN_MAX_LENGTH,
+    description: "Полный текст плана для plan / plan_and_spec (engineering и прежние задачи). " +
+      `Показывается целиком в диалоге: до ${PLAN_MAX_LENGTH} знаков и ${PLAN_MAX_LINES} строк (LF, без управляющих символов).`,
+  })),
   goal: Type.Optional(Type.String({ description: "Цель исследования для подтверждения плана" })),
   boundaries: Type.Optional(Type.String({ description: "Границы исследования для подтверждения плана" })),
   success_criteria: Type.Optional(Type.String({ description: "Критерии успеха исследования для подтверждения плана" })),
@@ -308,11 +319,12 @@ export default function devPipelineController(pi: ExtensionAPI): void {
     description:
       "Состояние задачи dev-pipeline: track=exploration|engineering независимо от mode=quick|standard|full. " +
       "Действия: init, show, switch, request_approval (только через подтверждение пользователя), " +
+      "для plan / plan_and_spec передай полный текст plan (исследование: goal, boundaries, success_criteria). " +
       "advance (один шаг; до правок кода перейди в implementation, в done — после проверок ledger и спецификации). " +
       "scenarioApproval — сохранённый SHA одобрения сценариев, отдельно от approvals.spec.",
     parameters: StateParams,
 
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       const statePath = join(ctx.cwd, CONFIG_DIR_NAME, "pipeline-state.json");
       const current = () => loadState(statePath);
 
@@ -385,20 +397,65 @@ export default function devPipelineController(pi: ExtensionAPI): void {
                 return report({ ok: true, state: next });
               });
             }
-            let experiment = "";
-            if (state.track === "exploration" && (kind === "plan" || kind === "plan_and_spec")) {
-              const { goal, boundaries, success_criteria } = params;
-              if (![goal, boundaries, success_criteria].every((value) =>
-                typeof value === "string" && value.trim().length > 0)) {
-                return refuse("для подтверждения исследования требуются непустые goal, boundaries и success_criteria");
+            let reviewedState = state;
+            let planText: string | undefined;
+            if (kind === "plan" || kind === "plan_and_spec") {
+              const { plan, goal, boundaries, success_criteria } = params;
+              if (state.track === "exploration") {
+                if (![goal, boundaries, success_criteria].every((value) =>
+                  typeof value === "string" && value.trim().length > 0)) {
+                  return refuse("для подтверждения исследования требуются непустые goal, boundaries и success_criteria");
+                }
+                if (plan !== undefined) {
+                  return refuse("план исследования передаётся в goal, boundaries и success_criteria, без отдельного plan");
+                }
+                planText = `Цель: ${goal}\nГраницы: ${boundaries}\nКритерии успеха: ${success_criteria}`;
+              } else {
+                if (typeof plan !== "string" || !plan.trim()) {
+                  return refuse("для подтверждения требуется непустой текст плана в параметре plan");
+                }
+                planText = plan;
               }
-              experiment = `\nЦель: ${goal}\nГраницы: ${boundaries}\nКритерии успеха: ${success_criteria}`;
+              if (planText.length > PLAN_MAX_LENGTH || planText.split("\n").length > PLAN_MAX_LINES) {
+                return refuse(`план слишком длинный: передай полный краткий план до ${PLAN_MAX_LENGTH} знаков и ${PLAN_MAX_LINES} строк`);
+              }
+              if (UNSAFE_PLAN_TEXT.test(planText.replaceAll("\n", "")) || UNSAFE_PLAN_TEXT.test(state.task)) {
+                return refuse("план и идентификатор задачи не должны содержать управляющих символов");
+              }
+              const sha256 = createHash("sha256").update(planText).digest("hex");
+              const submitted = await exclusive(statePath, async (): Promise<Result> => {
+                const latest = current();
+                if (latest?.task !== state.task || latest.created_at !== state.created_at || latest.track !== state.track) {
+                  return { ok: false, reason: "задача изменилась перед показом плана" };
+                }
+                if (latest.stage !== "requirements" && latest.stage !== "architecture") {
+                  return { ok: false, reason: "план можно согласовать только до implementation (requirements/architecture)" };
+                }
+                if (signal?.aborted) return { ok: false, reason: "подтверждение плана отменено" };
+                if (latest.planReview?.sha256 === sha256 && latest.approvals.plan !== null) {
+                  return { ok: true, state: latest };
+                }
+                // Reserve this exact submission before releasing the lock for the dialog.
+                // A nonce also rejects an old answer after A → B → A.
+                const next = {
+                  ...latest,
+                  version: PLAN_STATE_VERSION,
+                  planReview: { sha256, id: randomUUID() },
+                  approvals: { ...latest.approvals, plan: null },
+                  updated_at: new Date().toISOString(),
+                };
+                saveState(statePath, next);
+                return { ok: true, state: next };
+              });
+              if (!submitted.ok) return refuse(submitted.reason);
+              reviewedState = submitted.state;
             }
             const subject = kind === "plan_and_spec" ? "план и спеку" : `"${kind}"`;
-            const confirmed = await ctx.ui.confirm(
-              "dev-pipeline: подтверждение",
-              `Подтвердить ${subject} для задачи ${state.task} (stage=${state.stage}, mode=${state.mode})?${experiment}`,
-            );
+            const title = "dev-pipeline: подтверждение";
+            const question = `Подтвердить ${subject} для задачи ${reviewedState.task} (stage=${reviewedState.stage}, mode=${reviewedState.mode})?`;
+            const confirmed = planText === undefined
+              ? await ctx.ui.confirm(title, question)
+              : await confirmPlan(ctx, title, `${question}\n\nПлан:\n${planText}`, signal);
             return report(
               await exclusive(statePath, async () => {
                 const latest = current();
@@ -416,7 +473,17 @@ export default function devPipelineController(pi: ExtensionAPI): void {
                       `approval не записан`,
                   };
                 }
-                const applied = applyApproval(latest, kind as ApprovalKind, confirmed);
+                if (planText !== undefined && (
+                  latest.stage !== reviewedState.stage ||
+                  latest.mode !== reviewedState.mode ||
+                  latest.track !== reviewedState.track ||
+                  latest.planReview?.id !== reviewedState.planReview?.id ||
+                  latest.planReview?.sha256 !== reviewedState.planReview?.sha256
+                )) {
+                  return { ok: false, reason: "план или стадия изменились во время подтверждения; согласуй актуальный план" };
+                }
+                const applied = applyApproval(latest, kind as ApprovalKind,
+                  planText === undefined ? confirmed : confirmed === true && !signal?.aborted);
                 // No-op re-confirmation keeps the file's bytes and mtime untouched (T18).
                 if (applied.ok && applied.state !== latest) saveState(statePath, applied.state);
                 return applied;

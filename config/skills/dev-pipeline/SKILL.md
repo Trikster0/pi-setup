@@ -120,7 +120,10 @@ put the key in the test itself.
 
 Use the Pi controller: initialize or switch a task with `pipeline_state` (independent `track`
 and `mode`), and obtain the actual UI confirmation for an approved plan or spec through
-`request_approval`. A currently running Pi must `/reload` before it can use a changed
+`request_approval`. For engineering, pass the full plan as `plan`, not a bare request
+or a reference to earlier chat. Exploration still supplies `goal`, `boundaries`, and
+`success_criteria`. Review the exact version shown in the dialog before implementation.
+A currently running Pi must `/reload` before it can use a changed
 extension or skill; do not claim a live runtime was updated until this actually happened. The
 controller is discipline, not a sandbox. Approval fields, legacy states, and what controller
 checks do not verify: `references/pi-controller.md`.

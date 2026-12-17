@@ -3,6 +3,7 @@
 // Only the external pi boundary is faked; fs, core and index are real.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -199,11 +200,130 @@ test("T3: advance к done исполняет проверку gates через p
 
 // --- T4 integration: request_approval ---------------------------------------
 
+const PLAN = "Сначала проверим миграцию.\n\nЗатем прогоним тесты.\nПоследняя строка: не менять базу v1.";
+const PLAN_B = PLAN.replace("не менять базу v1.", "проверить миграцию v1.");
+
+test("plan review: missing, unsafe and oversized text never opens UI or changes state", async (t) => {
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "show-plan", mode: "standard", track: "engineering" });
+  let calls = 0;
+  h.ctx.ui.confirm = async () => { calls++; return true; };
+  const initial = readFileSync(h.statePath);
+  for (const kind of ["plan", "plan_and_spec"]) {
+    for (const plan of [undefined, "", " \n ", "one\u001B[2J", "one\u009B2J", "two\u202E", "\u034F",
+      "x".repeat(4001), "x\n".repeat(40) + "last", null, []]) {
+      const result = await h.run({ action: "request_approval", kind, plan });
+      assert.equal(result.isError, true, JSON.stringify(plan));
+      assert.match(resultText(result), /план|plan/i);
+    }
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(readFileSync(h.statePath), initial);
+});
+
+test("plan review: changing only the last line revokes prior approval; spec and scenario SHA are untouched", async (t) => {
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "versioned-plan", mode: "standard", track: "engineering" });
+  await h.run({ action: "advance" });
+  assert.equal((await h.run({ action: "request_approval", kind: "spec" })).isError, undefined);
+  const approved = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
+  assert.ok(!approved.isError, resultText(approved));
+  const previous = { ...h.readState(), scenarioApproval: "a".repeat(64) };
+  writeFileSync(h.statePath, JSON.stringify(previous));
+  h.ctx.ui.confirm = async (_title: string, message: string) => {
+    assert.ok(message.endsWith(PLAN_B), "reviewer receives last line, not previous text");
+    assert.equal(h.readState().approvals.plan, null, "pending plan has no inherited timestamp");
+    return false;
+  };
+  const denied = await h.run({ action: "request_approval", kind: "plan", plan: PLAN_B });
+  assert.ok(denied.isError);
+  assert.match(resultText(denied), /не получено/);
+  assert.equal(h.readState().approvals.plan, null);
+  assert.equal(h.readState().approvals.spec, previous.approvals.spec);
+  assert.equal(h.readState().scenarioApproval, previous.scenarioApproval);
+  assert.ok((await h.run({ action: "advance" })).isError);
+  h.ctx.ui.confirm = async () => true;
+  const accepted = await h.run({ action: "request_approval", kind: "plan", plan: PLAN_B });
+  assert.ok(!accepted.isError, resultText(accepted));
+  assert.equal(h.readState().planReview.sha256, createHash("sha256").update(PLAN_B).digest("hex"));
+  assert.ok(!(await h.run({ action: "advance" })).isError);
+  const implementing = readFileSync(h.statePath);
+  h.ctx.ui.confirm = async () => assert.fail("no plan dialogue after architecture");
+  const tooLate = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
+  assert.ok(tooLate.isError);
+  assert.match(resultText(tooLate), /implementation|architecture/);
+  assert.deepEqual(readFileSync(h.statePath), implementing);
+});
+
+test("plan review: A → B → A rejects old confirmations, even when the exact text comes back", async (t) => {
+  const h = setup();
+  t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+  await h.run({ action: "init", task: "parallel-plan", mode: "full", track: "engineering" });
+  const dialogs: Array<(answer: boolean) => void> = [];
+  let entered!: () => void;
+  h.ctx.ui.confirm = () => new Promise<boolean>((resolve) => {
+    dialogs.push(resolve);
+    entered();
+  });
+  const open = async (plan: string) => {
+    const ready = new Promise<void>((resolve) => { entered = resolve; });
+    const result = h.run({ action: "request_approval", kind: "plan", plan });
+    await Promise.race([ready, result.then((r: any) => assert.fail(resultText(r)))]);
+    return { result };
+  };
+  const first = await open(PLAN);
+  const middle = await open(PLAN_B);
+  const last = await open(PLAN);
+  dialogs[0](true);
+  dialogs[1](true);
+  for (const request of [first, middle]) {
+    const verdict = await request.result;
+    assert.ok(verdict.isError);
+    assert.match(resultText(verdict), /план/);
+  }
+  assert.equal(h.readState().approvals.plan, null);
+  dialogs[2](true);
+  assert.ok(!(await last.result).isError);
+  assert.equal(h.readState().planReview.sha256, createHash("sha256").update(PLAN).digest("hex"));
+  assert.equal(typeof h.readState().approvals.plan, "string");
+});
+
+test("plan review: confirmation cannot apply after stored digest or stage changes", async (t) => {
+  for (const update of [
+    (s: any) => { s.planReview = { ...s.planReview, sha256: "f".repeat(64) }; },
+    (s: any) => { s.stage = "architecture"; },
+  ]) {
+    const h = setup();
+    t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
+    await h.run({ action: "init", task: "mutated-plan", mode: "full", track: "engineering" });
+    h.ctx.ui.confirm = async () => {
+      const state = h.readState();
+      update(state);
+      writeFileSync(h.statePath, JSON.stringify(state));
+      return true;
+    };
+    const refused = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
+    assert.ok(refused.isError);
+    assert.equal(h.readState().approvals.plan, null);
+  }
+});
+
 test("T4: request_approval подтверждается через ui.confirm и пишет timestamp", async () => {
   const h = setup({ hasUI: true, confirm: true });
   await h.run({ action: "init", task: "appr-task", mode: "standard", track: "engineering" });
-  const res = await h.run({ action: "request_approval", kind: "plan" });
+  let displayed = "";
+  h.ctx.ui.confirm = async (_title: string, message: string) => {
+    displayed = message;
+    assert.equal(h.readState().approvals.plan, null);
+    assert.equal(h.readState().version, 3, "старый контроллер не может одобрить ожидающий план");
+    return true;
+  };
+  const res = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.ok(!res.isError, `подтверждение: ${JSON.stringify(res.content)}`);
+  assert.ok(displayed.endsWith(PLAN));
+  assert.equal(h.readState().planReview.sha256, createHash("sha256").update(PLAN).digest("hex"));
   assertContentDetails(res, "request_approval");
   const st = h.readState();
   assert.equal(typeof st.approvals.plan, "string");
@@ -224,7 +344,7 @@ for (const mode of ["standard", "full"] as const) {
     // состояний (engineering в standard/full требует только plan, D-8/R-5).
     writeLegacyState(h, { task: "combined", mode, stage: "requirements" });
     await h.run({ action: "advance" });
-    const approval = await h.run({ action: "request_approval", kind: "plan_and_spec" });
+    const approval = await h.run({ action: "request_approval", kind: "plan_and_spec", plan: PLAN });
     assert.ok(!approval.isError, resultText(approval));
     assert.equal(confirmations, 1);
     const { plan, spec } = h.readState().approvals;
@@ -239,7 +359,7 @@ for (const mode of ["standard", "full"] as const) {
 test("T4: отклонение ui.confirm → оба approval не записаны", async () => {
   const h = setup({ hasUI: true, confirm: false });
   await h.run({ action: "init", task: "appr-task", mode: "standard", track: "engineering" });
-  const res = await h.run({ action: "request_approval", kind: "plan_and_spec" });
+  const res = await h.run({ action: "request_approval", kind: "plan_and_spec", plan: PLAN });
   assert.ok(res.isError);
   assert.match(resultText(res), /не получено/);
   assert.deepEqual(h.readState().approvals, { plan: null, spec: null });
@@ -248,7 +368,7 @@ test("T4: отклонение ui.confirm → оба approval не записа�
 test("T4: без UI → isError с объяснением, approval не записан", async () => {
   const h = setup({ hasUI: false, confirm: true });
   await h.run({ action: "init", task: "appr-task", mode: "standard", track: "engineering" });
-  const res = await h.run({ action: "request_approval", kind: "plan" });
+  const res = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.equal(res.isError, true, "отказ при !hasUI — isError");
   assertContentDetails(res, "request_approval (!hasUI)");
   assert.equal(h.readState().approvals.plan, null, "approval не установлен");
@@ -268,7 +388,7 @@ test("T4: схема параметров содержит switch и не даё
 test("switch resumes the previous state and refuses a concurrent lock", async () => {
   const h = setup();
   await h.run({ action: "init", task: "first", mode: "standard", track: "engineering" });
-  await h.run({ action: "request_approval", kind: "plan_and_spec" });
+  await h.run({ action: "request_approval", kind: "plan_and_spec", plan: PLAN });
   await h.run({ action: "advance" });
   const original = h.readState();
   assert.ok(!(await h.run({ action: "switch", task: "second", mode: "full", track: "engineering" })).isError);
@@ -332,7 +452,7 @@ test("T14: advance в verification → реальный check_gates.py прин�
   const h = setup();
   t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
   await h.run({ action: "init", task: "t14-argv", mode: "standard", track: "engineering" });
-  await h.run({ action: "request_approval", kind: "plan_and_spec" });
+  await h.run({ action: "request_approval", kind: "plan_and_spec", plan: PLAN });
   // requirements → architecture → (plan) → implementation → verification
   for (let i = 0; i < 3; i++) {
     const r = await h.run({ action: "advance" });
@@ -481,7 +601,7 @@ test("T16: смена state во время confirm → отказ, approval н�
     );
     return true;
   };
-  const res = await h.run({ action: "request_approval", kind: "plan" });
+  const res = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.ok(dialogMessage.includes("task-a"), `диалог показан по state задачи A: ${dialogMessage}`);
   const latest = h.readState();
   assert.equal(latest.approvals.plan, null, "approval не пишется на чужую задачу B");
@@ -524,7 +644,7 @@ test("T21: re-init того же имени во время confirm → отка
     );
     return true;
   };
-  const res = await h.run({ action: "request_approval", kind: "plan" });
+  const res = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   // The dialog was rendered from the old generation (stage=architecture), not the new one.
   assert.ok(
     dialogMessage.includes("task-a") && dialogMessage.includes("stage=architecture"),
@@ -556,11 +676,11 @@ test("T17: действие вне enum → отказ «неизвестное 
 test("T18: повторное подтверждение того же approval не меняет файл (байты и mtime)", async () => {
   const h = setup();
   await h.run({ action: "init", task: "t18-task", mode: "standard", track: "engineering" });
-  const first = await h.run({ action: "request_approval", kind: "plan" });
+  const first = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.ok(!first.isError, `первое подтверждение: ${JSON.stringify(first.content)}`);
   const bytesBefore = readFileSync(h.statePath);
   const mtimeBefore = statSync(h.statePath).mtimeMs;
-  const again = await h.run({ action: "request_approval", kind: "plan" });
+  const again = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.ok(!again.isError, `идемпотентный успех: ${JSON.stringify(again.content)}`);
   assert.equal(
     statSync(h.statePath).mtimeMs,
@@ -580,7 +700,7 @@ test("T19: сообщение confirm содержит stage и mode из state"
     message = msg;
     return true;
   };
-  const res = await h.run({ action: "request_approval", kind: "plan" });
+  const res = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.ok(!res.isError, `подтверждение: ${JSON.stringify(res.content)}`);
   // Nit fix (review-tests): assert the VALUES from the state file, not just the labels —
   // a hardcoded "stage=" with junk (e.g. stage=undefined) must fail.
@@ -1516,7 +1636,7 @@ test("uc1s5: явный track=engineering standard/full не требует вт
     assert.equal(h.readState().track, "engineering", `${mode}: зрелость записана явно`);
 
     assert.ok(!(await h.run({ action: "advance" })).isError, `${mode}: requirements→architecture свободен`);
-    const approval = await h.run({ action: "request_approval", kind: "plan" });
+    const approval = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
     assert.ok(!approval.isError, `${mode}: подтверждение плана: ${resultText(approval)}`);
     const plan = h.readState().approvals.plan;
     assert.equal(typeof plan, "string", `${mode}: plan подтверждён`);
@@ -1702,26 +1822,29 @@ test("uc1s2: exploration при отказе пользователя подтв
   assert.equal(st.stage, "architecture", "стадия не продвинулась");
 });
 
-test("uc1s2: legacy v2 без track подтверждает план прежним вызовом без полей исследования", async (t) => {
+test("uc1s2: legacy v2 без track требует текст, сохраняя общее одобрение plan+spec", async (t) => {
   const h = setup({ hasUI: true, confirm: true });
   t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
   writeLegacyState(h, { stage: "architecture", approvals: { plan: null, spec: null } });
 
-  const res = await h.run({ action: "request_approval", kind: "plan_and_spec" });
-  assert.ok(!res.isError, `старое состояние подтверждает plan+spec как прежде: ${resultText(res)}`);
+  const missing = await h.run({ action: "request_approval", kind: "plan_and_spec" });
+  assert.ok(missing.isError, "старый вызов без текста больше не подтверждает план");
+  assert.deepEqual(h.readState().approvals, { plan: null, spec: null });
+  const res = await h.run({ action: "request_approval", kind: "plan_and_spec", plan: PLAN });
+  assert.ok(!res.isError, `старое состояние подтверждает plan+spec одним вызовом: ${resultText(res)}`);
   const st = h.readState();
   assert.equal(typeof st.approvals.plan, "string", "plan подтверждён");
   assert.equal(typeof st.approvals.spec, "string", "spec подтверждён прежним вызовом");
   assert.equal(st.track, undefined, "чтение старого состояния не добавило признак зрелости в файл");
 });
 
-test("uc1s2: явный track=engineering подтверждает план прежним вызовом без полей исследования", async (t) => {
+test("uc1s2: явный track=engineering подтверждает текст плана без полей исследования", async (t) => {
   const h = setup({ hasUI: true, confirm: true });
   t.after(() => rmSync(h.cwd, { recursive: true, force: true }));
   await h.run({ action: "init", task: "eng-plain", mode: "standard", track: "engineering" });
   assert.ok(!(await h.run({ action: "advance" })).isError, "requirements→architecture свободен");
 
-  const res = await h.run({ action: "request_approval", kind: "plan" });
+  const res = await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.ok(!res.isError, `engineering не требует полей исследования: ${resultText(res)}`);
   const st = h.readState();
   assert.equal(typeof st.approvals.plan, "string", "plan подтверждён");
@@ -2027,7 +2150,7 @@ test("Scenario QA before implementation, independent confirmation and lock repla
   const lock = join(h.cwd, "spec/scenarios.lock.json");
   writeFileSync(lock, "candidate");
   await h.run({ action: "advance" });
-  await h.run({ action: "request_approval", kind: "plan" });
+  await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   assert.equal((await emitToolCall(toolCall("subagent", { agent: "qa" }), h.cwd))?.block, undefined);
   for (const agent of ["worker", "python-developer", "rust-developer"]) {
     assert.ok((await emitToolCall(toolCall("subagent", { tasks: [{ agent: "qa" }, { agent }] }), h.cwd))?.block);
@@ -2068,7 +2191,7 @@ test("edit/write wait for implementation even after approval, with spec and QA p
   symlinkSync("../src", join(h.cwd, "tests/alias"), "dir");
   assert.equal(await call("edit", source), undefined);
   await h.run({ action: "init", task: "shipping", mode: "standard", track: "engineering" });
-  await h.run({ action: "request_approval", kind: "plan" });
+  await h.run({ action: "request_approval", kind: "plan", plan: PLAN });
   for (const stage of ["requirements", "architecture"]) {
     assert.equal(h.readState().stage, stage);
     for (const name of ["edit", "write"]) {

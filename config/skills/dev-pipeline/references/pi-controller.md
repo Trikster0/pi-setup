@@ -7,10 +7,22 @@ The controller records state and approvals; it is discipline, not a sandbox.
 - `pipeline_state` initializes or switches a task with two independent fields: `track`
   (`exploration` or `engineering`) and `mode` (`quick`, `standard`, or `full`). Restoring a
   saved task does not require a new `track`.
-- Use `request_approval` and the actual UI confirmation for the approved plan or spec. An
-  Exploration plan requires nonblank `goal`, `boundaries`, and `success_criteria`; the user
-  sees all three in the confirmation.
-- A legacy version-2 state without `track` keeps its old approval requirements.
+- Use `pipeline_state(action=request_approval, kind=plan, plan="…")` to show and approve
+  the full engineering plan, including for `kind=plan_and_spec`. Exploration instead uses
+  the existing nonblank `goal`, `boundaries`, and `success_criteria`, all shown together.
+  The dialog uses plain text, up to 4,000 characters and 40 lines (LF, spaces instead of
+  tabs, no control or invisible formatting characters). Pi rejects invalid input without
+  opening a dialog instead of truncating it. Pi's terminal dialog uses ↑/↓ to page
+  and Enter on the last page to approve (Esc cancels). RPC receives the full message.
+- Before implementation, a different submitted plan clears the old plan approval even
+  if you cancel the review. The controller records the digest and submission ID, not
+  the plan text, and rejects answers to superseded dialogs. To revise a plan after
+  implementation starts, use a new task; the controller does not rewind the stage.
+- Existing version-2 states keep their saved approvals and their current stage rules
+  (including combined approval without a `track`). Submitting the first versioned plan
+  writes v3, so a Pi process still using the older controller cannot approve it. A v2
+  timestamp is not approval for newly submitted text. Reload older Pi sessions before
+  resuming a v3 task. Spec-only and scenario approvals do not use the `plan` parameter.
 - A currently running Pi must `/reload` before it can use a changed extension or skill. Do
   not claim a live runtime was updated until this actually happened.
 
