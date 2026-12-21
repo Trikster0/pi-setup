@@ -30,6 +30,8 @@ function draw(){
  for(const [id,title] of Object.entries(c.requirements))el(panel,'div',id+' · '+title)
  if(c.bugs.length)el(panel,'div',c.bugs.join(', '))
  for(const err of r.errors||[])el(panel,'b',err)
+ const model=data.models?.[c.uc]
+ if(model){el(panel,'h3','Граф поведения · '+states[model.status]);el(panel,'pre',JSON.stringify(model.run,null,2))}
  el(panel,'h3','Ожидаемые шаги и результат последнего запуска')
  c.steps.forEach((s,i)=>{const actual=r.steps?.[i];const row=el(panel,'section','');el(row,'b',actual?states[actual.status]||actual.status:'Нет данных',actual?.status||'missing');el(row,'span','  ·  '+s.text)})
  if(r.trace_id){

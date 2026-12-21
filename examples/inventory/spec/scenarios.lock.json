@@ -1,44 +1,44 @@
 {
-  "contract": "e98853dc58a9786f90a8fb19bea9b48edc4b65e99864c45188a52212f3c46a16",
+  "contract": "4d0f7492c041d316f11542c3ef7a2a3b40ccdba746e79a0b577ebe9e8bdfc7c5",
   "evidence": {
     "SC-201": {
-      "code": "98e93311123b169f98a658f84acade7a36a41fec9b963588ed74c4c6ccee08bd",
-      "environment": "df75d270a654e3e8139c3ca3264c1972af5da09799e50edac26444876aec1206",
+      "code": "a4118e20440928b040585b628188e021eeeb6838d1e1df623380f98d7d09796f",
+      "environment": "21390c44199bbb6654805e5ad955905cdcd80c8d149c4a6a4433ec64b098f584",
       "kind": "existing",
       "reason": "Три доступные единицы минус три зарезервированные дают нулевой остаток",
       "test": "tests/scenarios/test_inventory.py::test_резерв_всего_остатка"
     },
     "SC-202": {
-      "code": "98e93311123b169f98a658f84acade7a36a41fec9b963588ed74c4c6ccee08bd",
-      "environment": "df75d270a654e3e8139c3ca3264c1972af5da09799e50edac26444876aec1206",
-      "kind": "red",
-      "step": "ответы: да, да",
+      "code": "a4118e20440928b040585b628188e021eeeb6838d1e1df623380f98d7d09796f",
+      "environment": "21390c44199bbb6654805e5ad955905cdcd80c8d149c4a6a4433ec64b098f584",
+      "kind": "existing",
+      "reason": "Повтор той же заявки подтверждает резерв без повторного списания: ответы да, да, свободно 0, за A закреплено 3",
       "test": "tests/scenarios/test_inventory.py::test_повтор_после_исчерпания_остатка"
     },
     "SC-203": {
-      "code": "98e93311123b169f98a658f84acade7a36a41fec9b963588ed74c4c6ccee08bd",
-      "environment": "df75d270a654e3e8139c3ca3264c1972af5da09799e50edac26444876aec1206",
+      "code": "a4118e20440928b040585b628188e021eeeb6838d1e1df623380f98d7d09796f",
+      "environment": "21390c44199bbb6654805e5ad955905cdcd80c8d149c4a6a4433ec64b098f584",
       "kind": "existing",
       "reason": "Из двух единиц нельзя зарезервировать три, остаток остаётся равным двум",
       "test": "tests/scenarios/test_inventory.py::test_недостаточно_товара"
     },
     "SC-204": {
-      "code": "98e93311123b169f98a658f84acade7a36a41fec9b963588ed74c4c6ccee08bd",
-      "environment": "df75d270a654e3e8139c3ca3264c1972af5da09799e50edac26444876aec1206",
-      "kind": "red",
-      "step": "ответы: да, нет",
+      "code": "a4118e20440928b040585b628188e021eeeb6838d1e1df623380f98d7d09796f",
+      "environment": "21390c44199bbb6654805e5ad955905cdcd80c8d149c4a6a4433ec64b098f584",
+      "kind": "existing",
+      "reason": "Изменение количества по зарезервированному заказу отклоняется без изменения резерва: ответы да, нет, свободно 3, за A закреплено 1",
       "test": "tests/scenarios/test_inventory.py::test_конфликт_количества_при_повторе"
     },
     "SC-205": {
-      "code": "98e93311123b169f98a658f84acade7a36a41fec9b963588ed74c4c6ccee08bd",
-      "environment": "df75d270a654e3e8139c3ca3264c1972af5da09799e50edac26444876aec1206",
+      "code": "a4118e20440928b040585b628188e021eeeb6838d1e1df623380f98d7d09796f",
+      "environment": "21390c44199bbb6654805e5ad955905cdcd80c8d149c4a6a4433ec64b098f584",
       "kind": "existing",
       "reason": "Нулевое количество не образует резерв и не меняет остаток",
       "test": "tests/scenarios/test_inventory.py::test_нулевой_резерв"
     },
     "SC-206": {
-      "code": "98e93311123b169f98a658f84acade7a36a41fec9b963588ed74c4c6ccee08bd",
-      "environment": "df75d270a654e3e8139c3ca3264c1972af5da09799e50edac26444876aec1206",
+      "code": "a4118e20440928b040585b628188e021eeeb6838d1e1df623380f98d7d09796f",
+      "environment": "21390c44199bbb6654805e5ad955905cdcd80c8d149c4a6a4433ec64b098f584",
       "kind": "existing",
       "reason": "Разные заказы резервируют 2 и 1 единицу, свободно 3 − 2 − 1 = 0",
       "test": "tests/scenarios/test_inventory.py::test_два_разных_заказа_делят_остаток"

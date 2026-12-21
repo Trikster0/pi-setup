@@ -1,2 +1,7 @@
 runner: rust
 environment: local-v1
+profile: behavior-graph-v1
+models:
+  UC-001:
+    model: models/account.py
+    adapter: models/adapter.py

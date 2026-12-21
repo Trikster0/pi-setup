@@ -1,9 +1,9 @@
 {
-  "contract": "ce6f64b5dcd86a23ad4a8cde7abd38999b3864a06094c96996d76c74ad27e371",
+  "contract": "a6775e4370dcdb6e9b5cb2ee09a9dc9b70de444c91b97bd502c1431e0f9612ab",
   "evidence": {
     "SC-001": {
-      "code": "46327ffcbf95a204829fe75cf4e8e9bb5964b71db7e6ee7b90f494260c2da5b1",
-      "environment": "93c5074bfb32b60159c7309a1694515fd594d7031cb5469f007457af0d678469",
+      "code": "30a33dbb9ab2ae6401eb7595cb66986d8faa98676968b69dbd6d75ca1d58ba62",
+      "environment": "da179550509ff9d707510485a5c9f237492798460bf017c0632dba8c4cc1fb4e",
       "kind": "existing",
       "reason": "Демонстрационный пример с проверкой 10 + 5 = 15 и одного вызова Пополнение",
       "test": "scenarios::SC-001"

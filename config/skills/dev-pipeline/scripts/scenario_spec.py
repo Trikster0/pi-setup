@@ -77,11 +77,15 @@ def use_cases(change):
             if p.name in ("intent.md", "decisions.md"):
                 continue
             blocks, errors = parse_delta(p.read_text(encoding="utf-8"), p)
-            files[p.name], conflicts = merge_capability(files.get(p.name, ""), blocks)
+            merged, conflicts = merge_capability(files.get(p.name, ""), blocks)
             require(not (errors + conflicts), "\n".join(errors + conflicts))
+            assert merged is not None
+            files[p.name] = merged
     refs = {}
+    ucs = set()
     for name, text in files.items():
         for uc, (title, lines) in parse_base(text).items():
+            ucs.add(uc)
             for line in lines:
                 if line.startswith("- **Gherkin**:"):
                     for sid in line.split(":", 1)[1].split(","):
@@ -91,7 +95,7 @@ def use_cases(change):
                             f"{name}: неверная или повторная ссылка {sid}",
                         )
                         refs[sid] = (uc, title, name)
-    return refs, fingerprint(files)
+    return refs, fingerprint(files), ucs
 
 
 def validate_rule(key, rule):
@@ -147,6 +151,50 @@ def violations(rule, spans):
     return errors
 
 
+def model_path(name):
+    require(isinstance(name, str) and name, "Неверный путь модели или адаптера")
+    path = Path(name)
+    resolved = path.resolve()
+    require(
+        not path.is_absolute()
+        and resolved.is_relative_to(Path.cwd() / "models")
+        and resolved.is_file(),
+        "Модель и адаптер должны быть файлами внутри models/ относительно корня проекта",
+    )
+    return resolved
+
+
+def validate_models(config, ucs):
+    require(
+        "profile" not in config or config["profile"] == "behavior-graph-v1",
+        "Неизвестный профиль сценариев",
+    )
+    models = config.get("models", {})
+    require(isinstance(models, dict), "models: нужен словарь UC → модель")
+    require(not models.keys() - ucs, "Модель для неизвестного UC")
+    if config.get("profile") == "behavior-graph-v1":
+        require(
+            models.keys() == ucs,
+            f"Нужна модель каждого UC: {sorted(ucs - models.keys())}",
+        )
+    for uc, entry in models.items():
+        require(
+            isinstance(entry, dict)
+            and {"model", "adapter"} <= entry.keys()
+            and not entry.keys() - {"model", "adapter", "limits"},
+            f"{uc}: нужны model, adapter и необязательные limits",
+        )
+        for field in ("model", "adapter"):
+            model_path(entry[field])
+        limits = entry.get("limits", {})
+        require(
+            isinstance(limits, dict)
+            and not limits.keys() - {"states", "transitions"}
+            and all(type(n) is int and n > 0 for n in limits.values()),
+            f"{uc}: limits — положительные целые states/transitions",
+        )
+
+
 def compile_spec(change=None):
     config = mapping(SPEC / "scenarios.yaml")
     require(
@@ -156,7 +204,8 @@ def compile_spec(change=None):
         "Укажите runner (python/rust) и environment",
     )
     require(
-        not set(config) - {"runner", "environment", "environment_keys"},
+        not set(config)
+        - {"runner", "environment", "environment_keys", "profile", "models"},
         "Неизвестный параметр сценариев",
     )
     keys = config.get("environment_keys", [])
@@ -169,7 +218,8 @@ def compile_spec(change=None):
         and len(keys) == len(set(keys)),
         "environment_keys должен содержать уникальные имена переменных",
     )
-    refs, effective = use_cases(change)
+    refs, effective, ucs = use_cases(change)
+    validate_models(config, ucs)
     config["effective"] = effective
     config["change"] = (
         change if change and (SPEC / "changes" / change).is_dir() else None
@@ -187,8 +237,7 @@ def compile_spec(change=None):
     cases = {}
     for path in sorted((SPEC / "features").rglob("*.feature")):
         doc = Parser().parse(path.read_text(encoding="utf-8"))
-        doc["uri"] = str(path)
-        pickles = Compiler().compile(doc)
+        pickles = Compiler().compile({**doc, "uri": str(path)})
         require(pickles, f"{path}: нет исполняемых сценариев")
         for case in pickles:
             tags = [t["name"][1:] for t in case["tags"]]
@@ -293,9 +342,18 @@ def snapshot(config):
     contract = {
         k: v
         for k, v in files.items()
-        if k.startswith(("spec/", "tests/scenarios/"))
-        or Path(k).name
-        in {"conftest.py", "pytest.ini", "pyproject.toml", "Cargo.toml", "Cargo.lock"}
+        if (not k.startswith("models/") or config.get("models"))
+        and (
+            k.startswith(("spec/", "tests/scenarios/", "models/"))
+            or Path(k).name
+            in {
+                "conftest.py",
+                "pytest.ini",
+                "pyproject.toml",
+                "Cargo.toml",
+                "Cargo.lock",
+            }
+        )
     }
     try:
         commit = git("rev-parse", "HEAD")

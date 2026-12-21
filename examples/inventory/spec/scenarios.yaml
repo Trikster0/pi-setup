@@ -1,2 +1,7 @@
 runner: python
 environment: inventory-v1
+profile: behavior-graph-v1
+models:
+  UC-201:
+    model: models/stock.py
+    adapter: models/adapter.py

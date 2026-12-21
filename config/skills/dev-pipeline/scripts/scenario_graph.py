@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from scenario_models import model_results
 from scenario_spec import OUT, REPORT, SCRIPTS, read_json, save
 from scenario_symbols import changed_functions, python_symbols, rust_index
 
@@ -150,7 +151,7 @@ def sequence(spans):
     return "\n".join(rows) + "\n"
 
 
-def publish(cases, version, files, locked, full=False):
+def publish(cases, version, files, locked, full=False, config=None):
     entries = {}
     edges, incomplete, symbols = graph(files)
     paths = {}
@@ -161,6 +162,8 @@ def publish(cases, version, files, locked, full=False):
         errors.append(
             "Нет одобрения текущего контракта или отсутствует scenarios.lock.json"
         )
+    models, model_errors = model_results(config or {}, version)
+    errors.extend(model_errors)
     counts = {}
     for sid, c in cases.items():
         run = read_json(OUT / "traces" / f"{sid}.json", {})
@@ -246,12 +249,18 @@ def publish(cases, version, files, locked, full=False):
         invariants=len({i for c in cases.values() for i in c["invariants"]}),
         confirmed_invariants=len(confirmed),
     )
-    data = dict(version=version, scenarios=entries, metrics=metrics, errors=errors)
+    data = {
+        "version": version,
+        "scenarios": entries,
+        "models": models,
+        "metrics": metrics,
+        "errors": errors,
+    }
     save(OUT / "coverage.json", metrics)
     save(OUT / "scenario-manifest.json", data)
     save(
         REPORT / "consistency-report.json",
-        dict(metrics=metrics, errors=errors, version=version),
+        {"metrics": metrics, "errors": errors, "models": models, "version": version},
     )
     html = (SCRIPTS / "scenario.html").read_text(encoding="utf-8")
 

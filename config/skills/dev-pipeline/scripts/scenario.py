@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from scenario_graph import impact, publish
+from scenario_models import run_models
 from scenario_qa import approval, archive_retired, candidate, freeze
 from scenario_runner import run_case
 from scenario_spec import (
@@ -58,7 +59,7 @@ def draft_regression(cases, sid, bug):
     findings = [
         f
         for path in Path(".pi/reviews").rglob("*.json")
-        for f in read_json(path).get("findings", [])
+        for f in read_json(path, {}).get("findings", [])
         if f.get("bug") == bug and f.get("regression")
     ]
     require(len(findings) == 1, f"Нужна одна находка {bug} с полем regression")
@@ -138,7 +139,10 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
         # Later verification must allow the implementation to change this hash.
         if pi:
             require(
-                all(item["code"] == version["code"] for item in lock["evidence"].values()),
+                all(
+                    item["code"] == version["code"]
+                    for item in lock["evidence"].values()
+                ),
                 "Файлы изменены после freeze до implementation. Сверьте изменения с исходным прогоном QA.",
             )
         print("QA: критерии одобрены", approved)
@@ -148,6 +152,8 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
         for key in selected:
             run = run_case(config, cases[key], version)
             print(key, run["status"], *run["errors"], flush=True)
+        if action == "verify":
+            run_models(config, version)
         current, _ = snapshot(compile_spec(change)[0])
         require(
             current == version and lock == read_json(LOCK, {}),
@@ -159,7 +165,9 @@ def execute(action, sid=None, change=None, bug=None, existing=(), pi=False):
                 "Одобрение изменилось при выполнении",
             )
             archive_retired(cases)
-    data = publish(cases, version, files, locked, full=action == "verify")
+    data = publish(
+        cases, version, files, locked, full=action == "verify", config=config
+    )
     if action in ("trace", "code"):
         entry = data["scenarios"][sid]
         emit(
